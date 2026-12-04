@@ -31,6 +31,9 @@ jobs:
       - name: Set app name
         run: sed -i 's/android:label="[^"]*"/android:label="Hit and Run"/' android/app/src/main/AndroidManifest.xml
 
+      - name: Apply branded launcher icons
+        run: cp -R android_res/. android/app/src/main/res/
+
       - run: flutter pub get
       - run: flutter build apk --release
 
