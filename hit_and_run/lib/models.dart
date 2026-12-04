@@ -1,3 +1,5 @@
+const String kUngrouped = 'Ungrouped Items';
+
 class Item {
   String id;
   DateTime date;
@@ -8,6 +10,8 @@ class Item {
   String? desnagPhoto;
   DateTime? desnagDate;
   String remark;
+  String location;
+  String folder; // '' = ungrouped
 
   Item({
     required this.id,
@@ -19,6 +23,8 @@ class Item {
     this.desnagPhoto,
     this.desnagDate,
     this.remark = '',
+    this.location = '',
+    this.folder = '',
   }) : photos = photos ?? [];
 
   bool get closed => desnagPhoto != null || desnagDate != null;
@@ -35,6 +41,8 @@ class Item {
         'desnagPhoto': desnagPhoto,
         'desnagDate': desnagDate?.toIso8601String(),
         'remark': remark,
+        'location': location,
+        'folder': folder,
       };
 
   factory Item.fromJson(Map<String, dynamic> j) => Item(
@@ -48,6 +56,8 @@ class Item {
         desnagDate:
             j['desnagDate'] == null ? null : DateTime.parse(j['desnagDate']),
         remark: j['remark'] ?? '',
+        location: j['location'] ?? '',
+        folder: j['folder'] ?? '',
       );
 }
 
@@ -56,19 +66,40 @@ class Report {
   String title;
   DateTime created;
   List<Item> items;
+  List<String> folders;
 
   Report({
     required this.id,
     required this.title,
     required this.created,
     List<Item>? items,
-  }) : items = items ?? [];
+    List<String>? folders,
+  })  : items = items ?? [],
+        folders = folders ?? [];
+
+  /// Items grouped by folder (in folder order), ungrouped last.
+  List<MapEntry<String, List<Item>>> groups({bool includeEmpty = false}) {
+    final out = <MapEntry<String, List<Item>>>[];
+    for (final f in folders) {
+      final l = items.where((e) => e.folder == f).toList();
+      if (l.isNotEmpty || includeEmpty) out.add(MapEntry(f, l));
+    }
+    final u = items
+        .where((e) => e.folder.isEmpty || !folders.contains(e.folder))
+        .toList();
+    if (u.isNotEmpty) out.add(MapEntry(kUngrouped, u));
+    return out;
+  }
+
+  /// All items in display / export order (folder by folder).
+  List<Item> get ordered => [for (final g in groups()) ...g.value];
 
   Map<String, dynamic> toJson() => {
         'id': id,
         'title': title,
         'created': created.toIso8601String(),
         'items': items.map((e) => e.toJson()).toList(),
+        'folders': folders,
       };
 
   factory Report.fromJson(Map<String, dynamic> j) => Report(
@@ -78,6 +109,7 @@ class Report {
         items: (j['items'] as List)
             .map((e) => Item.fromJson(Map<String, dynamic>.from(e)))
             .toList(),
+        folders: List<String>.from(j['folders'] ?? []),
       );
 }
 
