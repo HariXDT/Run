@@ -35,7 +35,7 @@ class _ReportScreenState extends State<ReportScreen> {
     final name = await showDialog<String>(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('New folder'),
+        title: const Text('New area'),
         content: TextField(controller: c, autofocus: true, decoration: const InputDecoration(hintText: 'e.g. Plot E')),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
@@ -47,7 +47,7 @@ class _ReportScreenState extends State<ReportScreen> {
     if (name == kUngrouped || widget.report.folders.contains(name)) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('That folder already exists.')));
+            .showSnackBar(const SnackBar(content: Text('That area already exists.')));
       }
       return;
     }
@@ -59,7 +59,7 @@ class _ReportScreenState extends State<ReportScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
-        title: Text('Delete folder "$f"?'),
+        title: Text('Delete area "$f"?'),
         content: const Text('Snags inside it are kept and moved to Ungrouped Items.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
@@ -111,7 +111,7 @@ class _ReportScreenState extends State<ReportScreen> {
                   PopupMenuButton<String>(
                     onSelected: (_) => _deleteFolder(g.key),
                     itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'delete', child: Text('Delete folder')),
+                      PopupMenuItem(value: 'delete', child: Text('Delete area')),
                     ],
                   ),
               ],
@@ -160,7 +160,7 @@ class _ReportScreenState extends State<ReportScreen> {
             title: Text(r.title),
             actions: [
               IconButton(
-                tooltip: 'New folder',
+                tooltip: 'New area',
                 icon: const Icon(Icons.create_new_folder),
                 onPressed: _newFolder,
               ),
