@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'package:flutter/painting.dart' show Size, decodeImageFromList;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
@@ -14,6 +15,13 @@ Future<Uint8List?> _bytes(String? name) async {
   if (name == null) return null;
   final f = File(Store.i.photoPath(name));
   return await f.exists() ? await f.readAsBytes() : null;
+}
+
+Future<Size> _size(Uint8List b) async {
+  final img = await decodeImageFromList(b);
+  final s = Size(img.width.toDouble(), img.height.toDouble());
+  img.dispose();
+  return s;
 }
 
 String _safe(String s) => s.replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '_');
@@ -81,41 +89,43 @@ Future<void> exportExcel(Report r) async {
     rg.setText(heads[c]);
     rg.cellStyle = hdr;
   }
-  // Excel: column width (characters) = (pixels - 5) / 7 ; row height is in points = pixels * 0.75
-  double ch(int px) => (px - 5) / 7;
-  const photoW = 159; // photo width in px
-  const photoH = 200; // photo height in px
-  const photoColPx = 163; // cell just a little wider than the photo
-  const rowPx = 204; // cell just a little taller than the photo
+  // cell sizes in pixels (the library converts them to Excel units itself)
+  const photoBoxW = 159; // photo box: 159 px wide
+  const photoBoxH = 200; // photo box: 200 px high
+  const photoColPx = 165; // cell a little wider than the photo box
+  const rowPx = 206; // cell a little taller than the photo box
 
-  sh.setRowHeight(1, 28);
-  sh.setColumnWidth(1, ch(50));
-  sh.setColumnWidth(2, ch(95));
-  sh.setColumnWidth(3, ch(95));
-  sh.setColumnWidth(4, ch(120));
-  sh.setColumnWidth(5, ch(120));
+  sh.setRowHeightInPixels(1, 32);
+  sh.setColumnWidthInPixels(1, 50);
+  sh.setColumnWidthInPixels(2, 95);
+  sh.setColumnWidthInPixels(3, 95);
+  sh.setColumnWidthInPixels(4, 120);
+  sh.setColumnWidthInPixels(5, 120);
   for (var p = 0; p < np; p++) {
-    sh.setColumnWidth(cPhoto0 + p, ch(photoColPx));
+    sh.setColumnWidthInPixels(cPhoto0 + p, photoColPx);
   }
-  sh.setColumnWidth(cDesc, ch(260));
-  sh.setColumnWidth(cPrio, ch(85));
-  sh.setColumnWidth(cDPhoto, ch(photoColPx));
-  sh.setColumnWidth(cDDate, ch(105));
-  sh.setColumnWidth(cRemark, ch(220));
+  sh.setColumnWidthInPixels(cDesc, 260);
+  sh.setColumnWidthInPixels(cPrio, 85);
+  sh.setColumnWidthInPixels(cDPhoto, photoColPx);
+  sh.setColumnWidthInPixels(cDDate, 105);
+  sh.setColumnWidthInPixels(cRemark, 220);
 
+  // Scale each photo to fit inside the photo box, keeping its own proportions.
   Future<void> addPic(int row, int col, String? name) async {
     final b = await _bytes(name);
     if (b == null) return;
+    final sz = await _size(b);
+    final k = math.min(photoBoxW / sz.width, photoBoxH / sz.height);
     final pic = sh.pictures.addStream(row, col, b);
-    pic.width = photoW;
-    pic.height = photoH;
+    pic.width = math.max(1, (sz.width * k).round());
+    pic.height = math.max(1, (sz.height * k).round());
   }
 
   for (var i = 0; i < items.length; i++) {
     final it = items[i];
     final row = i + 2;
     sh.getRangeByIndex(row, 1, row, heads.length).cellStyle = cell;
-    sh.setRowHeight(row, rowPx * 0.75);
+    sh.setRowHeightInPixels(row, rowPx.toDouble());
     sh.getRangeByIndex(row, 1).setNumber((i + 1).toDouble());
     sh.getRangeByIndex(row, 2).setText(fmtDate(it.date));
     sh.getRangeByIndex(row, 3).setText(it.trade);
