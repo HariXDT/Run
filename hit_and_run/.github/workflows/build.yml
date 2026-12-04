@@ -8,6 +8,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: hit_and_run
     steps:
       - uses: actions/checkout@v4
 
@@ -29,9 +32,13 @@ jobs:
         run: sed -i 's/android:label="[^"]*"/android:label="Hit and Run"/' android/app/src/main/AndroidManifest.xml
 
       - run: flutter pub get
+
+      - name: Generate app icon
+        run: dart run flutter_launcher_icons
+
       - run: flutter build apk --release
 
       - uses: actions/upload-artifact@v4
         with:
           name: HitAndRun-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: hit_and_run/build/app/outputs/flutter-apk/app-release.apk
