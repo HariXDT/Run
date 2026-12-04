@@ -81,40 +81,41 @@ Future<void> exportExcel(Report r) async {
     rg.setText(heads[c]);
     rg.cellStyle = hdr;
   }
-  sh.setRowHeightInPixels(1, 32);
+  // Excel: column width (characters) = (pixels - 5) / 7 ; row height is in points = pixels * 0.75
+  double ch(int px) => (px - 5) / 7;
+  const photoW = 159; // photo width in px
+  const photoH = 200; // photo height in px
+  const photoColPx = 163; // cell just a little wider than the photo
+  const rowPx = 204; // cell just a little taller than the photo
 
-  const photoW = 159.0; // photo width in px
-  const photoH = 200.0; // photo height in px
-  const photoColW = 164; // int: setColumnWidthInPixels needs an int
-  const rowH = 204.0;
-
-  sh.setColumnWidthInPixels(1, 50);
-  sh.setColumnWidthInPixels(2, 95);
-  sh.setColumnWidthInPixels(3, 95);
-  sh.setColumnWidthInPixels(4, 120);
-  sh.setColumnWidthInPixels(5, 120);
+  sh.setRowHeight(1, 28);
+  sh.setColumnWidth(1, ch(50));
+  sh.setColumnWidth(2, ch(95));
+  sh.setColumnWidth(3, ch(95));
+  sh.setColumnWidth(4, ch(120));
+  sh.setColumnWidth(5, ch(120));
   for (var p = 0; p < np; p++) {
-    sh.setColumnWidthInPixels(cPhoto0 + p, photoColW);
+    sh.setColumnWidth(cPhoto0 + p, ch(photoColPx));
   }
-  sh.setColumnWidthInPixels(cDesc, 260);
-  sh.setColumnWidthInPixels(cPrio, 85);
-  sh.setColumnWidthInPixels(cDPhoto, photoColW);
-  sh.setColumnWidthInPixels(cDDate, 105);
-  sh.setColumnWidthInPixels(cRemark, 220);
+  sh.setColumnWidth(cDesc, ch(260));
+  sh.setColumnWidth(cPrio, ch(85));
+  sh.setColumnWidth(cDPhoto, ch(photoColPx));
+  sh.setColumnWidth(cDDate, ch(105));
+  sh.setColumnWidth(cRemark, ch(220));
 
   Future<void> addPic(int row, int col, String? name) async {
     final b = await _bytes(name);
     if (b == null) return;
     final pic = sh.pictures.addStream(row, col, b);
-    pic.width = photoW.round();
-    pic.height = photoH.round();
+    pic.width = photoW;
+    pic.height = photoH;
   }
 
   for (var i = 0; i < items.length; i++) {
     final it = items[i];
     final row = i + 2;
     sh.getRangeByIndex(row, 1, row, heads.length).cellStyle = cell;
-    sh.setRowHeightInPixels(row, rowH);
+    sh.setRowHeight(row, rowPx * 0.75);
     sh.getRangeByIndex(row, 1).setNumber((i + 1).toDouble());
     sh.getRangeByIndex(row, 2).setText(fmtDate(it.date));
     sh.getRangeByIndex(row, 3).setText(it.trade);
