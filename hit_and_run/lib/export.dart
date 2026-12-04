@@ -85,7 +85,7 @@ Future<void> exportExcel(Report r) async {
 
   const photoW = 159.0; // photo width in px
   const photoH = 200.0; // photo height in px
-  const photoColW = 164.0;
+  const photoColW = 164; // int: setColumnWidthInPixels needs an int
   const rowH = 204.0;
 
   sh.setColumnWidthInPixels(1, 50);
