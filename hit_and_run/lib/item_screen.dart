@@ -17,6 +17,7 @@ class _ItemScreenState extends State<ItemScreen> {
   late Item it;
   late TextEditingController desc;
   late TextEditingController remark;
+  late TextEditingController loc;
 
   @override
   void initState() {
@@ -24,12 +25,15 @@ class _ItemScreenState extends State<ItemScreen> {
     it = widget.item?.copy() ?? Item(id: Store.i.newId(), date: DateTime.now());
     desc = TextEditingController(text: it.description);
     remark = TextEditingController(text: it.remark);
+    loc = TextEditingController(text: it.location);
+    if (!widget.report.folders.contains(it.folder)) it.folder = '';
   }
 
   @override
   void dispose() {
     desc.dispose();
     remark.dispose();
+    loc.dispose();
     super.dispose();
   }
 
@@ -112,6 +116,7 @@ class _ItemScreenState extends State<ItemScreen> {
     }
     it.description = desc.text.trim();
     it.remark = remark.text.trim();
+    it.location = loc.text.trim();
     final list = widget.report.items;
     final idx = list.indexWhere((e) => e.id == it.id);
     if (idx >= 0) {
@@ -121,6 +126,28 @@ class _ItemScreenState extends State<ItemScreen> {
     }
     await Store.i.save();
     if (mounted) Navigator.pop(context);
+  }
+
+  Future<void> _newFolder() async {
+    final c = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('New folder'),
+        content: TextField(controller: c, autofocus: true, decoration: const InputDecoration(hintText: 'e.g. Plot E')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, c.text.trim()), child: const Text('Create')),
+        ],
+      ),
+    );
+    if (name != null && name.isNotEmpty) {
+      if (!widget.report.folders.contains(name)) {
+        widget.report.folders.add(name);
+        await Store.i.save();
+      }
+      setState(() => it.folder = name);
+    }
   }
 
   Future<void> _delete() async {
@@ -177,6 +204,32 @@ class _ItemScreenState extends State<ItemScreen> {
             minLines: 2,
             maxLines: 5,
             decoration: const InputDecoration(labelText: 'Description', border: OutlineInputBorder()),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  value: it.folder,
+                  decoration: const InputDecoration(labelText: 'Area (folder)', border: OutlineInputBorder()),
+                  items: [
+                    const DropdownMenuItem(value: '', child: Text(kUngrouped)),
+                    for (final f in widget.report.folders) DropdownMenuItem(value: f, child: Text(f)),
+                  ],
+                  onChanged: (v) => setState(() => it.folder = v ?? ''),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Create folder',
+                icon: const Icon(Icons.create_new_folder),
+                onPressed: _newFolder,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: loc,
+            decoration: const InputDecoration(labelText: 'Location', border: OutlineInputBorder()),
           ),
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
