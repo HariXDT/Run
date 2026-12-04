@@ -10,7 +10,7 @@ class Store extends ChangeNotifier {
   Store._();
 
   late Directory dir;
-  List<Report> reports = [];
+  List<Folder> folders = [];
   String company = '';
   int _n = 0;
   final ImagePicker _picker = ImagePicker();
@@ -23,9 +23,21 @@ class Store extends ChangeNotifier {
       try {
         final j = jsonDecode(await f.readAsString());
         company = j['company'] ?? '';
-        reports = (j['reports'] as List)
-            .map((e) => Report.fromJson(Map<String, dynamic>.from(e)))
-            .toList();
+        if (j['folders'] != null) {
+          folders = (j['folders'] as List)
+              .map((e) => Folder.fromJson(Map<String, dynamic>.from(e)))
+              .toList();
+        } else if (j['reports'] != null) {
+          // data from an older version: move the reports into a "General" folder
+          final old = (j['reports'] as List)
+              .map((e) => Report.fromJson(Map<String, dynamic>.from(e)))
+              .toList();
+          if (old.isNotEmpty) {
+            folders = [
+              Folder(id: newId(), name: 'General', created: DateTime.now(), reports: old)
+            ];
+          }
+        }
       } catch (_) {}
     }
   }
@@ -34,7 +46,7 @@ class Store extends ChangeNotifier {
     final f = File('${dir.path}/data.json');
     await f.writeAsString(jsonEncode({
       'company': company,
-      'reports': reports.map((e) => e.toJson()).toList(),
+      'folders': folders.map((e) => e.toJson()).toList(),
     }));
     notifyListeners();
   }
