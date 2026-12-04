@@ -108,12 +108,6 @@ class _ItemScreenState extends State<ItemScreen> {
   }
 
   Future<void> _save() async {
-    if (it.photos.length < 2) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Add at least 2 photos for a snag.')),
-      );
-      return;
-    }
     it.description = desc.text.trim();
     it.remark = remark.text.trim();
     it.location = loc.text.trim();
@@ -133,7 +127,7 @@ class _ItemScreenState extends State<ItemScreen> {
     final name = await showDialog<String>(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('New folder'),
+        title: const Text('New area'),
         content: TextField(controller: c, autofocus: true, decoration: const InputDecoration(hintText: 'e.g. Plot E')),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
@@ -211,7 +205,7 @@ class _ItemScreenState extends State<ItemScreen> {
               Expanded(
                 child: DropdownButtonFormField<String>(
                   value: it.folder,
-                  decoration: const InputDecoration(labelText: 'Area (folder)', border: OutlineInputBorder()),
+                  decoration: const InputDecoration(labelText: 'Area', border: OutlineInputBorder()),
                   items: [
                     const DropdownMenuItem(value: '', child: Text(kUngrouped)),
                     for (final f in widget.report.folders) DropdownMenuItem(value: f, child: Text(f)),
@@ -220,7 +214,7 @@ class _ItemScreenState extends State<ItemScreen> {
                 ),
               ),
               IconButton(
-                tooltip: 'Create folder',
+                tooltip: 'Create area',
                 icon: const Icon(Icons.create_new_folder),
                 onPressed: _newFolder,
               ),
@@ -244,7 +238,7 @@ class _ItemScreenState extends State<ItemScreen> {
             onChanged: (v) => setState(() => it.priority = v ?? ''),
           ),
           const SizedBox(height: 20),
-          Text('Photos (${it.photos.length}, minimum 2)', style: Theme.of(context).textTheme.titleMedium),
+          Text('Photos (${it.photos.length}) - optional', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
