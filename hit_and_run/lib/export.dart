@@ -1,6 +1,7 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
-import 'package:flutter/painting.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -15,14 +16,10 @@ Future<Uint8List?> _bytes(String? name) async {
   return await f.exists() ? await f.readAsBytes() : null;
 }
 
-Future<Size> _size(Uint8List b) async {
-  final img = await decodeImageFromList(b);
-  final s = Size(img.width.toDouble(), img.height.toDouble());
-  img.dispose();
-  return s;
-}
-
 String _safe(String s) => s.replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '_');
+
+String _area(Item it, Report r) =>
+    (it.folder.isEmpty || !r.folders.contains(it.folder)) ? kUngrouped : it.folder;
 
 Future<void> _share(Report r, String ext, List<int> data) async {
   final dir = await getTemporaryDirectory();
@@ -32,10 +29,10 @@ Future<void> _share(Report r, String ext, List<int> data) async {
 }
 
 /// Excel columns:
-/// Sr No | Date | MEP/Civil | Photo 1..N (min 2) | Description | Priority |
-/// De-snagging Photo | De-snagging Date | Remark
+/// Sr No | Date | MEP/Civil | Area | Location | Photo 1..N (min 2) |
+/// Description | Priority | De-snagging Photo | De-snagging Date | Remark
 Future<void> exportExcel(Report r) async {
-  final items = r.items;
+  final items = r.ordered; // folder by folder
   var np = 2;
   for (final i in items) {
     if (i.photos.length > np) np = i.photos.length;
@@ -45,6 +42,8 @@ Future<void> exportExcel(Report r) async {
     'Sr No',
     'Date',
     'MEP/Civil',
+    'Area',
+    'Location',
     for (var p = 1; p <= np; p++) 'Photo $p',
     'Description',
     'Priority',
@@ -52,11 +51,12 @@ Future<void> exportExcel(Report r) async {
     'De-snagging Date',
     'Remark',
   ];
-  final cDesc = 4 + np;
-  final cPrio = 5 + np;
-  final cDPhoto = 6 + np;
-  final cDDate = 7 + np;
-  final cRemark = 8 + np;
+  final cPhoto0 = 6;
+  final cDesc = 6 + np;
+  final cPrio = 7 + np;
+  final cDPhoto = 8 + np;
+  final cDDate = 9 + np;
+  final cRemark = 10 + np;
 
   final wb = xio.Workbook();
   final sh = wb.worksheets[0];
@@ -72,8 +72,8 @@ Future<void> exportExcel(Report r) async {
 
   final cell = wb.styles.add('cell');
   cell.wrapText = true;
-  cell.hAlign = xio.HAlignType.left;
-  cell.vAlign = xio.VAlignType.top;
+  cell.hAlign = xio.HAlignType.center;
+  cell.vAlign = xio.VAlignType.center;
   cell.borders.all.lineStyle = xio.LineStyle.thin;
 
   for (var c = 0; c < heads.length; c++) {
@@ -83,41 +83,45 @@ Future<void> exportExcel(Report r) async {
   }
   sh.setRowHeightInPixels(1, 32);
 
-  // column widths (pixels)
+  const photoW = 159.0; // photo width in px
+  const photoH = 200.0; // photo height in px
+  const photoColW = 164.0;
+  const rowH = 204.0;
+
   sh.setColumnWidthInPixels(1, 50);
-  sh.setColumnWidthInPixels(2, 90);
-  sh.setColumnWidthInPixels(3, 90);
+  sh.setColumnWidthInPixels(2, 95);
+  sh.setColumnWidthInPixels(3, 95);
+  sh.setColumnWidthInPixels(4, 120);
+  sh.setColumnWidthInPixels(5, 120);
   for (var p = 0; p < np; p++) {
-    sh.setColumnWidthInPixels(4 + p, 170);
+    sh.setColumnWidthInPixels(cPhoto0 + p, photoColW);
   }
   sh.setColumnWidthInPixels(cDesc, 260);
-  sh.setColumnWidthInPixels(cPrio, 80);
-  sh.setColumnWidthInPixels(cDPhoto, 170);
-  sh.setColumnWidthInPixels(cDDate, 100);
+  sh.setColumnWidthInPixels(cPrio, 85);
+  sh.setColumnWidthInPixels(cDPhoto, photoColW);
+  sh.setColumnWidthInPixels(cDDate, 105);
   sh.setColumnWidthInPixels(cRemark, 220);
-
-  const boxW = 160.0, boxH = 120.0;
 
   Future<void> addPic(int row, int col, String? name) async {
     final b = await _bytes(name);
     if (b == null) return;
-    final s = await _size(b);
-    final k = (boxW / s.width < boxH / s.height) ? boxW / s.width : boxH / s.height;
     final pic = sh.pictures.addStream(row, col, b);
-    pic.width = (s.width * k).round();
-    pic.height = (s.height * k).round();
+    pic.width = photoW.round();
+    pic.height = photoH.round();
   }
 
   for (var i = 0; i < items.length; i++) {
     final it = items[i];
     final row = i + 2;
     sh.getRangeByIndex(row, 1, row, heads.length).cellStyle = cell;
-    sh.setRowHeightInPixels(row, 130);
+    sh.setRowHeightInPixels(row, rowH);
     sh.getRangeByIndex(row, 1).setNumber((i + 1).toDouble());
     sh.getRangeByIndex(row, 2).setText(fmtDate(it.date));
     sh.getRangeByIndex(row, 3).setText(it.trade);
+    sh.getRangeByIndex(row, 4).setText(_area(it, r));
+    sh.getRangeByIndex(row, 5).setText(it.location);
     for (var p = 0; p < it.photos.length && p < np; p++) {
-      await addPic(row, 4 + p, it.photos[p]);
+      await addPic(row, cPhoto0 + p, it.photos[p]);
     }
     sh.getRangeByIndex(row, cDesc).setText(it.description);
     sh.getRangeByIndex(row, cPrio).setText(it.priority);
@@ -126,99 +130,142 @@ Future<void> exportExcel(Report r) async {
     sh.getRangeByIndex(row, cRemark).setText(it.remark);
   }
 
+  // fit all columns to one page width (landscape) when viewed/printed
+  sh.pageSetup.orientation = xio.ExcelPageOrientation.landscape;
+  sh.pageSetup.isFitToPage = true;
+  sh.pageSetup.fitToPagesWide = 1;
+  sh.pageSetup.fitToPagesTall = 0;
+
   final data = wb.saveAsStream();
   wb.dispose();
   await _share(r, 'xlsx', data);
 }
 
+/// PDF in the Report & Run style: header, folder headings, numbered items with
+/// photo(s) scaled to their own aspect ratio, and Date / Area / Location / Description.
 Future<void> exportPdf(Report r) async {
   final doc = pw.Document();
+  final logo = pw.MemoryImage(
+      (await rootBundle.load('assets/logo.png')).buffer.asUint8List());
 
-  pw.Widget t(String s, {bool bold = false}) => pw.Padding(
-        padding: const pw.EdgeInsets.all(3),
-        child: pw.Text(s,
-            style: pw.TextStyle(
-                fontSize: 9,
-                fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal)),
+  pw.TextStyle bold(double size) =>
+      pw.TextStyle(fontSize: size, fontWeight: pw.FontWeight.bold);
+
+  pw.Widget kv(String k, String v) => pw.Padding(
+        padding: const pw.EdgeInsets.only(bottom: 2),
+        child: pw.Row(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.SizedBox(width: 50, child: pw.Text(k, style: bold(9))),
+            pw.Expanded(child: pw.Text(v, style: const pw.TextStyle(fontSize: 9))),
+          ],
+        ),
       );
 
-  final rows = <pw.TableRow>[
-    pw.TableRow(
-      decoration: const pw.BoxDecoration(color: PdfColors.grey300),
-      children: [
-        t('Sr', bold: true),
-        t('Date', bold: true),
-        t('MEP/Civil', bold: true),
-        t('Photos', bold: true),
-        t('Description', bold: true),
-        t('Priority', bold: true),
-        t('De-snag Photo', bold: true),
-        t('De-snag Date', bold: true),
-        t('Remark', bold: true),
-      ],
-    ),
-  ];
+  final body = <pw.Widget>[];
+  var n = 0;
+  for (final g in r.groups()) {
+    body.add(pw.Padding(
+      padding: const pw.EdgeInsets.only(top: 6, bottom: 6),
+      child: pw.Text(g.key, style: bold(16)),
+    ));
+    for (final it in g.value) {
+      n++;
+      final imgs = <pw.MemoryImage>[];
+      for (final p in it.photos) {
+        final b = await _bytes(p);
+        if (b != null) imgs.add(pw.MemoryImage(b));
+      }
 
-  for (var i = 0; i < r.items.length; i++) {
-    final it = r.items[i];
-    final pics = <pw.Widget>[];
-    for (final p in it.photos) {
-      final b = await _bytes(p);
-      if (b != null) {
-        pics.add(pw.Padding(
-          padding: const pw.EdgeInsets.all(2),
-          child: pw.Image(pw.MemoryImage(b), height: 80),
+      final text = pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          pw.Text(it.description.isEmpty ? '(no description)' : it.description,
+              style: bold(13)),
+          pw.SizedBox(height: 4),
+          kv('Area:', g.key),
+          kv('Date:', fmtDate(it.date)),
+          if (it.location.isNotEmpty) kv('Location:', it.location),
+        ],
+      );
+
+      // max 4 photos per block so a block never gets taller than a page
+      final chunks = <List<pw.MemoryImage>>[];
+      for (var i = 0; i < imgs.length; i += 4) {
+        chunks.add(imgs.sublist(i, math.min(i + 4, imgs.length)));
+      }
+      if (chunks.isEmpty) chunks.add(<pw.MemoryImage>[]);
+
+      for (var c = 0; c < chunks.length; c++) {
+        body.add(pw.Padding(
+          padding: const pw.EdgeInsets.only(bottom: 8),
+          child: pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.SizedBox(
+                width: 26,
+                child: pw.Text(c == 0 ? '($n)' : '', style: bold(9)),
+              ),
+              pw.SizedBox(
+                width: 310,
+                child: pw.Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final im in chunks[c])
+                      pw.SizedBox(
+                        width: 152,
+                        height: 190,
+                        child: pw.Image(im, fit: pw.BoxFit.contain),
+                      ),
+                  ],
+                ),
+              ),
+              pw.SizedBox(width: 10),
+              pw.Expanded(child: c == 0 ? text : pw.SizedBox()),
+            ],
+          ),
         ));
       }
     }
-    final db = await _bytes(it.desnagPhoto);
-    rows.add(pw.TableRow(
-      verticalAlignment: pw.TableCellVerticalAlignment.top,
-      children: [
-        t('${i + 1}'),
-        t(fmtDate(it.date)),
-        t(it.trade),
-        pw.Wrap(children: pics),
-        t(it.description),
-        t(it.priority),
-        db == null
-            ? pw.SizedBox()
-            : pw.Padding(
-                padding: const pw.EdgeInsets.all(2),
-                child: pw.Image(pw.MemoryImage(db), height: 80)),
-        t(fmtDate(it.desnagDate)),
-        t(it.remark),
-      ],
-    ));
   }
+  if (body.isEmpty) body.add(pw.Text('No items in this report.'));
 
   doc.addPage(pw.MultiPage(
-    pageFormat: PdfPageFormat.a4.landscape,
-    margin: const pw.EdgeInsets.all(24),
-    header: (_) => pw.Padding(
-      padding: const pw.EdgeInsets.only(bottom: 8),
-      child: pw.Text(
-        [if (Store.i.company.isNotEmpty) Store.i.company, r.title].join('  -  '),
-        style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold),
-      ),
+    pageFormat: PdfPageFormat.a4,
+    margin: const pw.EdgeInsets.symmetric(horizontal: 40, vertical: 32),
+    header: (ctx) => pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.start,
+      children: [
+        pw.Text(
+          'Title: ${r.title}     Created: ${fmtDate(r.created)}     No. Items: ${r.items.length}',
+          style: bold(10),
+        ),
+        if (Store.i.company.isNotEmpty)
+          pw.Text(Store.i.company, style: const pw.TextStyle(fontSize: 9)),
+        pw.SizedBox(height: 4),
+        pw.Divider(thickness: 1),
+        pw.SizedBox(height: 4),
+      ],
     ),
-    build: (_) => [
-      pw.Table(
-        border: pw.TableBorder.all(width: 0.5),
-        columnWidths: {
-          0: const pw.FixedColumnWidth(24),
-          1: const pw.FixedColumnWidth(52),
-          2: const pw.FixedColumnWidth(44),
-          3: const pw.FlexColumnWidth(3),
-          4: const pw.FlexColumnWidth(2),
-          5: const pw.FixedColumnWidth(44),
-          6: const pw.FlexColumnWidth(1.5),
-          7: const pw.FixedColumnWidth(52),
-          8: const pw.FlexColumnWidth(1.5),
-        },
-        children: rows,
-      ),
-    ],
+    footer: (ctx) => pw.Column(
+      children: [
+        pw.Divider(thickness: 1),
+        pw.Row(
+          mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+          crossAxisAlignment: pw.CrossAxisAlignment.center,
+          children: [
+            pw.Row(children: [
+              pw.Image(logo, width: 26, height: 26),
+              pw.SizedBox(width: 6),
+              pw.Text("Generated by 'Hit and Run'", style: bold(9)),
+            ]),
+            pw.Text('page ${ctx.pageNumber} of ${ctx.pagesCount}', style: bold(9)),
+          ],
+        ),
+      ],
+    ),
+    build: (_) => body,
   ));
 
   await _share(r, 'pdf', await doc.save());
