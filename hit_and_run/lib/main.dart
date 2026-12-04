@@ -52,7 +52,14 @@ class HomeScreen extends StatelessWidget {
         final reports = Store.i.reports;
         return Scaffold(
           appBar: AppBar(
-            title: const Text('Hit and Run'),
+            title: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Image.asset('assets/logo.png', height: 32),
+                const SizedBox(width: 10),
+                const Text('Hit and Run'),
+              ],
+            ),
             actions: [
               IconButton(
                 tooltip: 'Company name (shown in PDF)',
@@ -68,7 +75,16 @@ class HomeScreen extends StatelessWidget {
             ],
           ),
           body: reports.isEmpty
-              ? const Center(child: Text('No reports yet.\nTap + to start one.', textAlign: TextAlign.center))
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Image.asset('assets/logo.png', height: 120),
+                      const SizedBox(height: 12),
+                      const Text('No reports yet.\nTap + to start one.', textAlign: TextAlign.center),
+                    ],
+                  ),
+                )
               : ListView.builder(
                   itemCount: reports.length,
                   itemBuilder: (_, i) {
