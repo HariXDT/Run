@@ -116,3 +116,34 @@ class Report {
 String fmtDate(DateTime? d) => d == null
     ? ''
     : '${d.day.toString().padLeft(2, '0')}-${d.month.toString().padLeft(2, '0')}-${d.year}';
+
+/// Top-level folder that holds reports (project / site / building ...).
+class Folder {
+  String id;
+  String name;
+  DateTime created;
+  List<Report> reports;
+
+  Folder({
+    required this.id,
+    required this.name,
+    required this.created,
+    List<Report>? reports,
+  }) : reports = reports ?? [];
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'created': created.toIso8601String(),
+        'reports': reports.map((e) => e.toJson()).toList(),
+      };
+
+  factory Folder.fromJson(Map<String, dynamic> j) => Folder(
+        id: j['id'],
+        name: j['name'],
+        created: DateTime.parse(j['created']),
+        reports: (j['reports'] as List? ?? [])
+            .map((e) => Report.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+      );
+}
