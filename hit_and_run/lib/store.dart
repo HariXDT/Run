@@ -3,21 +3,87 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'models.dart';
 
 class Store extends ChangeNotifier {
   static final Store i = Store._();
   Store._();
 
+  /// Public folder that survives app updates / uninstall / reinstall.
+  static const String publicPath = '/storage/emulated/0/HitAndRun';
+
   late Directory dir;
+  bool external = false; // true = data lives in /storage/emulated/0/HitAndRun
   List<Folder> folders = [];
   String company = '';
   int _n = 0;
   final ImagePicker _picker = ImagePicker();
 
+  Directory get exportsDir => Directory('${dir.path}/Exports');
+
   Future<void> init() async {
-    dir = await getApplicationDocumentsDirectory();
+    await _chooseDir(ask: true);
+    await _load();
+  }
+
+  /// Picks the storage folder. With "All files access" granted the data goes to
+  /// /storage/emulated/0/HitAndRun (kept even if the app is removed); otherwise
+  /// it falls back to the private app folder.
+  Future<void> _chooseDir({required bool ask}) async {
+    final appDir = await getApplicationDocumentsDirectory();
+    external = false;
+    dir = appDir;
+    if (Platform.isAndroid) {
+      try {
+        var st = await Permission.manageExternalStorage.status;
+        if (!st.isGranted && ask) st = await Permission.manageExternalStorage.request();
+        if (st.isGranted) {
+          final pub = Directory(publicPath);
+          await pub.create(recursive: true);
+          await Directory('${pub.path}/photos').create(recursive: true);
+          await Directory('${pub.path}/Exports').create(recursive: true);
+          external = true;
+          dir = pub;
+          await _migrate(appDir, pub);
+        }
+      } catch (_) {
+        external = false;
+        dir = appDir;
+      }
+    }
     await Directory('${dir.path}/photos').create(recursive: true);
+  }
+
+  /// Copies data from the old private folder into the public folder (once).
+  Future<void> _migrate(Directory from, Directory to) async {
+    final oldData = File('${from.path}/data.json');
+    final newData = File('${to.path}/data.json');
+    if (!await oldData.exists() || await newData.exists()) return;
+    await oldData.copy(newData.path);
+    final oldPhotos = Directory('${from.path}/photos');
+    if (await oldPhotos.exists()) {
+      await for (final e in oldPhotos.list()) {
+        if (e is File) {
+          final name = e.uri.pathSegments.last;
+          final t = File('${to.path}/photos/$name');
+          if (!await t.exists()) await e.copy(t.path);
+        }
+      }
+    }
+  }
+
+  /// Called from the home screen when storage permission was not given earlier.
+  Future<bool> enablePublicStorage() async {
+    await _chooseDir(ask: true);
+    folders = [];
+    company = '';
+    await _load();
+    notifyListeners();
+    return external;
+  }
+
+  Future<void> _load() async {
     final f = File('${dir.path}/data.json');
     if (await f.exists()) {
       try {
@@ -43,11 +109,13 @@ class Store extends ChangeNotifier {
   }
 
   Future<void> save() async {
-    final f = File('${dir.path}/data.json');
-    await f.writeAsString(jsonEncode({
+    // write to a temp file first so a crash never leaves a half-written data.json
+    final tmp = File('${dir.path}/data.json.tmp');
+    await tmp.writeAsString(jsonEncode({
       'company': company,
       'folders': folders.map((e) => e.toJson()).toList(),
-    }));
+    }), flush: true);
+    await tmp.rename('${dir.path}/data.json');
     notifyListeners();
   }
 

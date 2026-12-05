@@ -31,11 +31,34 @@ jobs:
       - name: Set app name
         run: sed -i 's/android:label="[^"]*"/android:label="Hit and Run"/' android/app/src/main/AndroidManifest.xml
 
+      # Storage permission: lets the app save to /storage/emulated/0/HitAndRun
+      - name: Add storage permissions
+        run: |
+          python3 - <<'PY'
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p).read()
+          perms = ('<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>\n'
+                   '    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>\n'
+                   '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>\n'
+                   '    ')
+          s = s.replace('<application', perms + '<application', 1)
+          s = s.replace('<application', '<application android:requestLegacyExternalStorage="true"', 1)
+          open(p, 'w').write(s)
+          PY
+
       - name: Apply branded launcher icons
         run: cp -R android_res/. android/app/src/main/res/
 
+      # SAME signing key on every build -> new APK installs as an UPDATE over the old one
+      - name: Use fixed signing key
+        run: |
+          mkdir -p ~/.android
+          cp signing/debug.keystore ~/.android/debug.keystore
+
       - run: flutter pub get
-      - run: flutter build apk --release
+
+      # build number goes up on every run so Android accepts it as a newer version
+      - run: flutter build apk --release --build-number=${{ github.run_number }}
 
       - uses: actions/upload-artifact@v4
         with:

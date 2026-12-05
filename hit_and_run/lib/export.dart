@@ -30,7 +30,14 @@ String _area(Item it, Report r) =>
     (it.folder.isEmpty || !r.folders.contains(it.folder)) ? kUngrouped : it.folder;
 
 Future<void> _share(Report r, String ext, List<int> data) async {
-  final dir = await getTemporaryDirectory();
+  // keep a copy in the HitAndRun/Exports folder (survives app removal)
+  Directory dir;
+  try {
+    dir = Store.i.exportsDir;
+    await dir.create(recursive: true);
+  } catch (_) {
+    dir = await getTemporaryDirectory();
+  }
   final f = File('${dir.path}/${_safe(r.title)}.$ext');
   await f.writeAsBytes(data, flush: true);
   await Share.shareXFiles([XFile(f.path)], text: r.title);

@@ -48,6 +48,20 @@ class HomeScreen extends StatelessWidget {
               ],
             ),
             actions: [
+              if (!Store.i.external)
+                IconButton(
+                  tooltip: 'Data is NOT safe from uninstall - tap to enable storage',
+                  icon: const Icon(Icons.warning_amber, color: Colors.orange),
+                  onPressed: () async {
+                    final ok = await Store.i.enablePublicStorage();
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                          content: Text(ok
+                              ? 'Saving to HitAndRun folder on your phone'
+                              : 'Permission not granted - still in app storage')));
+                    }
+                  },
+                ),
               IconButton(
                 tooltip: 'Company name (shown in PDF)',
                 icon: const Icon(Icons.business),
