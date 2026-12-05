@@ -31,10 +31,11 @@ jobs:
       - name: Set app name
         run: sed -i 's/android:label="[^"]*"/android:label="Hit and Run"/' android/app/src/main/AndroidManifest.xml
 
-      # Storage permission: lets the app save to /storage/emulated/0/HitAndRun
-      - name: Add storage permissions
+      # Storage permission + hardening (no backup extraction, no plain-http traffic)
+      - name: Android manifest permissions and security
         run: |
           python3 - <<'PY'
+          import re
           p = 'android/app/src/main/AndroidManifest.xml'
           s = open(p).read()
           perms = ('<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>\n'
@@ -42,7 +43,16 @@ jobs:
                    '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>\n'
                    '    ')
           s = s.replace('<application', perms + '<application', 1)
-          s = s.replace('<application', '<application android:requestLegacyExternalStorage="true"', 1)
+          attrs = {
+              'android:requestLegacyExternalStorage': 'true',
+              'android:allowBackup': 'false',
+              'android:usesCleartextTraffic': 'false',
+          }
+          for k, v in attrs.items():
+              if k in s:
+                  s = re.sub(k + '="[^"]*"', k + '="' + v + '"', s, 1)
+              else:
+                  s = s.replace('<application', '<application ' + k + '="' + v + '"', 1)
           open(p, 'w').write(s)
           PY
 
@@ -58,9 +68,16 @@ jobs:
       - run: flutter pub get
 
       # build number goes up on every run so Android accepts it as a newer version
-      - run: flutter build apk --release --build-number=${{ github.run_number }}
+      # --obfuscate scrambles class/function names so the code is much harder to reverse-engineer
+      - run: flutter build apk --release --obfuscate --split-debug-info=build/symbols --build-number=${{ github.run_number }}
 
       - uses: actions/upload-artifact@v4
         with:
           name: HitAndRun-apk
           path: hit_and_run/build/app/outputs/flutter-apk/app-release.apk
+
+      # keep the symbol files so crash reports can be decoded later
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HitAndRun-symbols
+          path: hit_and_run/build/symbols

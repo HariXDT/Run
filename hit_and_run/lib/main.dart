@@ -3,6 +3,7 @@ import 'models.dart';
 import 'store.dart';
 import 'widgets.dart';
 import 'folder_screen.dart';
+import 'app_drawer.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -38,6 +39,7 @@ class HomeScreen extends StatelessWidget {
       builder: (context, _) {
         final folders = Store.i.folders;
         return Scaffold(
+          drawer: const AppDrawer(),
           appBar: AppBar(
             title: Row(
               mainAxisSize: MainAxisSize.min,
