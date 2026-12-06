@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'store.dart';
 import 'quick_snag.dart';
+import 'backup_screen.dart';
 
 /// Slide-in menu: Home, Storage, App version, About us.
 class AppDrawer extends StatelessWidget {
@@ -41,6 +42,16 @@ class AppDrawer extends StatelessWidget {
                 Navigator.pop(context);
                 Navigator.push(
                     context, MaterialPageRoute(builder: (_) => const QuickSnagScreen()));
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.import_export),
+              title: const Text('Backup & transfer'),
+              subtitle: const Text('Export all data / import on another phone'),
+              onTap: () {
+                Navigator.pop(context);
+                Navigator.push(
+                    context, MaterialPageRoute(builder: (_) => const BackupScreen()));
               },
             ),
             ListTile(

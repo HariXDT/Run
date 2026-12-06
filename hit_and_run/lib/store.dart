@@ -85,6 +85,23 @@ class Store extends ChangeNotifier {
     return external;
   }
 
+  /// Re-reads data.json (used after importing a backup).
+  Future<void> reload() async {
+    folders = [];
+    quickReports = [];
+    company = '';
+    await _load();
+    notifyListeners();
+  }
+
+  /// Replaces all app data with the given data.json file.
+  Future<void> replaceData(File src) async {
+    final tmp = File('${dir.path}/data.json.tmp');
+    await src.copy(tmp.path);
+    await tmp.rename('${dir.path}/data.json');
+    await reload();
+  }
+
   Future<void> _load() async {
     final f = File('${dir.path}/data.json');
     if (await f.exists()) {
