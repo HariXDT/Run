@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'store.dart';
+import 'quick_snag.dart';
 
 /// Slide-in menu: Home, Storage, App version, About us.
 class AppDrawer extends StatelessWidget {
@@ -31,6 +32,16 @@ class AppDrawer extends StatelessWidget {
               leading: const Icon(Icons.home_outlined),
               title: const Text('Home'),
               onTap: () => Navigator.pop(context),
+            ),
+            ListTile(
+              leading: const Icon(Icons.bolt),
+              title: const Text('Quick snag (technician)'),
+              subtitle: const Text('Photo + details, send to WhatsApp / Telegram'),
+              onTap: () {
+                Navigator.pop(context);
+                Navigator.push(
+                    context, MaterialPageRoute(builder: (_) => const QuickSnagScreen()));
+              },
             ),
             ListTile(
               leading: Icon(

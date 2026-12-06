@@ -4,10 +4,13 @@ import 'store.dart';
 import 'widgets.dart';
 import 'folder_screen.dart';
 import 'app_drawer.dart';
+import 'quick_settings.dart';
+import 'quick_snag.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Store.i.init();
+  await QuickSettings.i.load();
   runApp(const HitAndRunApp());
 }
 
@@ -50,6 +53,12 @@ class HomeScreen extends StatelessWidget {
               ],
             ),
             actions: [
+              IconButton(
+                tooltip: 'Quick snag (technician)',
+                icon: const Icon(Icons.bolt),
+                onPressed: () => Navigator.push(context,
+                    MaterialPageRoute(builder: (_) => const QuickSnagScreen())),
+              ),
               if (!Store.i.external)
                 IconButton(
                   tooltip: 'Data is NOT safe from uninstall - tap to enable storage',
