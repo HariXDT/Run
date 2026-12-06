@@ -36,7 +36,7 @@ class AppDrawer extends StatelessWidget {
             ListTile(
               leading: const Icon(Icons.bolt),
               title: const Text('Quick snag (technician)'),
-              subtitle: const Text('Photo + details, send to WhatsApp / Telegram'),
+              subtitle: const Text('Reports, WhatsApp share, Excel & PDF'),
               onTap: () {
                 Navigator.pop(context);
                 Navigator.push(

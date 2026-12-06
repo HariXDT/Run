@@ -147,3 +147,75 @@ class Folder {
             .toList(),
       );
 }
+
+/// One snag captured in Quick snag (technician mode).
+class QuickSnag {
+  String id;
+  DateTime date;
+  String tower;
+  String area;
+  String location;
+  String description;
+  String? photo; // file name inside the photos folder
+
+  QuickSnag({
+    required this.id,
+    required this.date,
+    this.tower = '',
+    this.area = '',
+    this.location = '',
+    this.description = '',
+    this.photo,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'date': date.toIso8601String(),
+        'tower': tower,
+        'area': area,
+        'location': location,
+        'description': description,
+        'photo': photo,
+      };
+
+  factory QuickSnag.fromJson(Map<String, dynamic> j) => QuickSnag(
+        id: j['id'],
+        date: DateTime.parse(j['date']),
+        tower: j['tower'] ?? '',
+        area: j['area'] ?? '',
+        location: j['location'] ?? '',
+        description: j['description'] ?? '',
+        photo: j['photo'],
+      );
+}
+
+/// A named list of quick snags (e.g. "Tower B walk 06-12-2026").
+class QuickReport {
+  String id;
+  String title;
+  DateTime created;
+  List<QuickSnag> snags;
+
+  QuickReport({
+    required this.id,
+    required this.title,
+    required this.created,
+    List<QuickSnag>? snags,
+  }) : snags = snags ?? [];
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'created': created.toIso8601String(),
+        'snags': snags.map((e) => e.toJson()).toList(),
+      };
+
+  factory QuickReport.fromJson(Map<String, dynamic> j) => QuickReport(
+        id: j['id'],
+        title: j['title'],
+        created: DateTime.parse(j['created']),
+        snags: (j['snags'] as List? ?? [])
+            .map((e) => QuickSnag.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+      );
+}

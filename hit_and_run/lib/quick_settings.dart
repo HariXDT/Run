@@ -3,22 +3,15 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// Settings for the technician "Quick snag" feature.
-/// Kept in the PRIVATE app folder (not the public HitAndRun folder) because it
-/// holds the Telegram bot token.
+/// Small helper memory for Quick snag: the last tower / area used, and recent
+/// towers for one-tap chips. Kept in the private app folder.
 class QuickSettings extends ChangeNotifier {
   QuickSettings._();
   static final QuickSettings i = QuickSettings._();
 
-  String botToken = '';
-  String chatId = '';
-  String techName = '';
-  String mode = 'whatsapp'; // whatsapp | telegram | both
   String lastTower = '';
   String lastArea = '';
   List<String> towers = [];
-
-  bool get telegramReady => botToken.isNotEmpty && chatId.isNotEmpty;
 
   Future<File> _file() async {
     final d = await getApplicationSupportDirectory();
@@ -30,13 +23,11 @@ class QuickSettings extends ChangeNotifier {
       final f = await _file();
       if (!await f.exists()) return;
       final m = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
-      botToken = (m['botToken'] ?? '') as String;
-      chatId = (m['chatId'] ?? '') as String;
-      techName = (m['techName'] ?? '') as String;
-      mode = (m['mode'] ?? 'whatsapp') as String;
       lastTower = (m['lastTower'] ?? '') as String;
       lastArea = (m['lastArea'] ?? '') as String;
       towers = ((m['towers'] ?? []) as List).map((e) => e.toString()).toList();
+      // older versions stored a Telegram token here: rewrite the file without it
+      if (m.containsKey('botToken') || m.containsKey('chatId')) await save();
     } catch (_) {}
   }
 
@@ -44,25 +35,19 @@ class QuickSettings extends ChangeNotifier {
     try {
       final f = await _file();
       await f.writeAsString(
-          jsonEncode({
-            'botToken': botToken,
-            'chatId': chatId,
-            'techName': techName,
-            'mode': mode,
-            'lastTower': lastTower,
-            'lastArea': lastArea,
-            'towers': towers,
-          }),
+          jsonEncode({'lastTower': lastTower, 'lastArea': lastArea, 'towers': towers}),
           flush: true);
     } catch (_) {}
     notifyListeners();
   }
 
-  void rememberTower(String t) {
-    t = t.trim();
-    if (t.isEmpty) return;
-    towers.remove(t);
-    towers.insert(0, t);
-    if (towers.length > 8) towers = towers.sublist(0, 8);
+  void remember(String tower, String area) {
+    lastTower = tower.trim();
+    lastArea = area.trim();
+    if (lastTower.isNotEmpty) {
+      towers.remove(lastTower);
+      towers.insert(0, lastTower);
+      if (towers.length > 8) towers = towers.sublist(0, 8);
+    }
   }
 }

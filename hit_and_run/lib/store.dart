@@ -16,6 +16,7 @@ class Store extends ChangeNotifier {
   late Directory dir;
   bool external = false; // true = data lives in /storage/emulated/0/HitAndRun
   List<Folder> folders = [];
+  List<QuickReport> quickReports = [];
   String company = '';
   int _n = 0;
   final ImagePicker _picker = ImagePicker();
@@ -77,6 +78,7 @@ class Store extends ChangeNotifier {
   Future<bool> enablePublicStorage() async {
     await _chooseDir(ask: true);
     folders = [];
+    quickReports = [];
     company = '';
     await _load();
     notifyListeners();
@@ -89,6 +91,9 @@ class Store extends ChangeNotifier {
       try {
         final j = jsonDecode(await f.readAsString());
         company = j['company'] ?? '';
+        quickReports = (j['quick'] as List? ?? [])
+            .map((e) => QuickReport.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
         if (j['folders'] != null) {
           folders = (j['folders'] as List)
               .map((e) => Folder.fromJson(Map<String, dynamic>.from(e)))
@@ -114,6 +119,7 @@ class Store extends ChangeNotifier {
     await tmp.writeAsString(jsonEncode({
       'company': company,
       'folders': folders.map((e) => e.toJson()).toList(),
+      'quick': quickReports.map((e) => e.toJson()).toList(),
     }), flush: true);
     await tmp.rename('${dir.path}/data.json');
     notifyListeners();
@@ -122,6 +128,14 @@ class Store extends ChangeNotifier {
   String newId() => '${DateTime.now().microsecondsSinceEpoch}_${_n++}';
 
   String photoPath(String name) => '${dir.path}/photos/$name';
+
+  void deletePhotoFile(String? name) {
+    if (name == null) return;
+    try {
+      final f = File(photoPath(name));
+      if (f.existsSync()) f.deleteSync();
+    } catch (_) {}
+  }
 
   Future<String> importPhoto(String src) async {
     final name = '${newId()}.jpg';
