@@ -33,7 +33,8 @@ class QuickSnagScreen extends StatelessWidget {
                     return ListTile(
                       leading: const Icon(Icons.bolt, size: 30),
                       title: Text(r.title),
-                      subtitle: Text('${r.snags.length} snags  •  ${fmtDate(r.created)}'),
+                      subtitle: Text(
+                          '${r.snags.length} snags  •  ${r.snags.where((e) => !e.closed).length} open  •  ${fmtDate(r.created)}'),
                       trailing: PopupMenuButton<String>(
                         onSelected: (v) async {
                           if (v == 'rename') {

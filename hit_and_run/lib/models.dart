@@ -157,6 +157,7 @@ class QuickSnag {
   String location;
   String description;
   String? photo; // file name inside the photos folder
+  bool closed; // false = Open, true = Closed
 
   QuickSnag({
     required this.id,
@@ -166,6 +167,7 @@ class QuickSnag {
     this.location = '',
     this.description = '',
     this.photo,
+    this.closed = false,
   });
 
   Map<String, dynamic> toJson() => {
@@ -176,6 +178,7 @@ class QuickSnag {
         'location': location,
         'description': description,
         'photo': photo,
+        'closed': closed,
       };
 
   factory QuickSnag.fromJson(Map<String, dynamic> j) => QuickSnag(
@@ -186,6 +189,7 @@ class QuickSnag {
         location: j['location'] ?? '',
         description: j['description'] ?? '',
         photo: j['photo'],
+        closed: j['closed'] == true,
       );
 }
 

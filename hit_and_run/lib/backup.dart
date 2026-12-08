@@ -153,7 +153,8 @@ Future<String> applyBackup(String path, {required bool replace}) async {
     }
 
     // data
-    final p = _Parsed.from(jsonDecode(await dataFile.readAsString()) as Map<String, dynamic>);
+    final raw = jsonDecode(await dataFile.readAsString()) as Map<String, dynamic>;
+    final p = _Parsed.from(raw);
     if (replace) {
       await Store.i.replaceData(dataFile);
       return 'Done. Everything was replaced with the backup: ${p.folders.length} folders, '
@@ -205,6 +206,9 @@ Future<String> applyBackup(String path, {required bool replace}) async {
           }
         }
       }
+    }
+    for (final l in (raw['quickLocations'] as List? ?? [])) {
+      if (!Store.i.quickLocations.contains(l)) Store.i.quickLocations.add(l.toString());
     }
     if (Store.i.company.isEmpty) Store.i.company = p.company;
     await Store.i.save();

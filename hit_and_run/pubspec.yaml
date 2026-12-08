@@ -1,7 +1,7 @@
 name: hit_and_run
 description: Hit and Run - snag / de-snagging photo report app
 publish_to: 'none'
-version: 1.4.0+1
+version: 1.6.0+1
 
 environment:
   sdk: '>=3.3.0 <4.0.0'

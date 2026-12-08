@@ -30,6 +30,7 @@ String quickTemplate(QuickSnag s, {bool bold = false}) {
   if (s.tower.trim().isNotEmpty) sb.writeln('${b('Tower:')} ${s.tower.trim()}');
   if (s.area.trim().isNotEmpty) sb.writeln('${b('Area:')} ${s.area.trim()}');
   if (s.location.trim().isNotEmpty) sb.writeln('${b('Location:')} ${s.location.trim()}');
+  sb.writeln('${b('Status:')} ${s.closed ? 'Closed' : 'Open'}');
   sb.writeln('${b('Date:')} ${fmtDT(s.date)}');
   return sb.toString().trimRight();
 }
@@ -57,7 +58,7 @@ Future<File?> _stamped(QuickSnag s, Directory outDir) async {
     if (head.isNotEmpty) head,
     if (s.location.trim().isNotEmpty) 'Location: ${s.location.trim()}',
     if (s.description.trim().isNotEmpty) s.description.trim(),
-    fmtDT(s.date),
+    '${s.closed ? 'Closed' : 'Open'}  |  ${fmtDT(s.date)}',
   ];
 
   final fs = w / 32;
@@ -100,24 +101,143 @@ Future<File?> _stamped(QuickSnag s, Directory outDir) async {
   return f;
 }
 
-/// Opens the share sheet with the photo(s) and text ready for WhatsApp.
+/// White card with black text, used when SEVERAL snags are shared at once:
+/// photo on top, then a status badge, the description and the other details.
+Future<File> _card(QuickSnag s, Directory outDir) async {
+  const w = 1000.0;
+  const m = 36.0;
+  const innerW = w - 2 * m;
+
+  ui.Image? img;
+  final src = await _bytes(s.photo);
+  if (src != null) {
+    final codec = await ui.instantiateImageCodec(src);
+    img = (await codec.getNextFrame()).image;
+  }
+  var photoW = 0.0, photoH = 0.0;
+  if (img != null) {
+    final k = math.min(innerW / img.width, 800 / img.height);
+    photoW = img.width * k;
+    photoH = img.height * k;
+  }
+
+  const black = Color(0xFF000000);
+  TextPainter paint(InlineSpan span, {int lines = 6}) => TextPainter(
+        text: span,
+        textDirection: TextDirection.ltr,
+        maxLines: lines,
+        ellipsis: '...',
+      )..layout(maxWidth: innerW);
+  TextSpan kv(String k, String v) => TextSpan(
+        style: const TextStyle(color: black, fontSize: 34),
+        children: [
+          TextSpan(text: '$k ', style: const TextStyle(fontWeight: FontWeight.bold)),
+          TextSpan(text: v),
+        ],
+      );
+
+  final badge = TextPainter(
+    text: TextSpan(
+      text: s.closed ? 'CLOSED' : 'OPEN',
+      style: const TextStyle(
+          color: Colors.white, fontSize: 28, fontWeight: FontWeight.bold, letterSpacing: 1),
+    ),
+    textDirection: TextDirection.ltr,
+  )..layout();
+  final badgeW = badge.width + 36;
+  final badgeH = badge.height + 16;
+
+  final desc = paint(
+    TextSpan(
+      text: s.description.trim().isEmpty ? '(no description)' : s.description.trim(),
+      style: const TextStyle(color: black, fontSize: 44, fontWeight: FontWeight.bold),
+    ),
+    lines: 8,
+  );
+  final details = <TextPainter>[
+    if (s.tower.trim().isNotEmpty) paint(kv('Tower:', s.tower.trim()), lines: 2),
+    if (s.area.trim().isNotEmpty) paint(kv('Area:', s.area.trim()), lines: 2),
+    if (s.location.trim().isNotEmpty) paint(kv('Location:', s.location.trim()), lines: 3),
+    paint(kv('Date:', fmtDT(s.date)), lines: 2),
+  ];
+
+  const gap = 12.0;
+  final h = m +
+      (img != null ? photoH + 24 : 0) +
+      badgeH +
+      16 +
+      desc.height +
+      16 +
+      details.fold<double>(0, (a, t) => a + t.height) +
+      (details.length - 1) * gap +
+      m;
+
+  final rec = ui.PictureRecorder();
+  final c = Canvas(rec);
+  c.drawRect(Rect.fromLTWH(0, 0, w, h), Paint()..color = Colors.white);
+  c.drawRect(
+    Rect.fromLTWH(1, 1, w - 2, h - 2),
+    Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2
+      ..color = const Color(0xFFBDBDBD),
+  );
+
+  var y = m;
+  if (img != null) {
+    final dst = Rect.fromLTWH(m + (innerW - photoW) / 2, y, photoW, photoH);
+    c.save();
+    c.clipRRect(RRect.fromRectAndRadius(dst, const Radius.circular(14)));
+    c.drawImageRect(
+      img,
+      Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()),
+      dst,
+      Paint()..filterQuality = FilterQuality.high,
+    );
+    c.restore();
+    y += photoH + 24;
+  }
+  c.drawRRect(
+    RRect.fromRectAndRadius(Rect.fromLTWH(m, y, badgeW, badgeH), const Radius.circular(8)),
+    Paint()..color = s.closed ? const Color(0xFF2E7D32) : const Color(0xFFC62828),
+  );
+  badge.paint(c, Offset(m + 18, y + 8));
+  y += badgeH + 16;
+  desc.paint(c, Offset(m, y));
+  y += desc.height + 16;
+  for (final t in details) {
+    t.paint(c, Offset(m, y));
+    y += t.height + gap;
+  }
+
+  final out = await rec.endRecording().toImage(w.toInt(), h.ceil());
+  final data = await out.toByteData(format: ui.ImageByteFormat.png);
+  img?.dispose();
+  final f = File('${outDir.path}/qs_card_${_safe(s.id)}.png');
+  await f.writeAsBytes(data!.buffer.asUint8List(), flush: true);
+  return f;
+}
+
+/// Opens the share sheet for WhatsApp.
+/// One snag  -> photo with the details bar + normal text message.
+/// Many snags -> one white card (black text) per snag, no extra text.
 /// Returns false if the person closed the share sheet without sending.
 Future<bool> shareQuickWhatsApp(List<QuickSnag> snags) async {
   final tmp = await getTemporaryDirectory();
+  if (snags.length == 1) {
+    final s = snags.first;
+    final f = await _stamped(s, tmp);
+    final text = quickTemplate(s, bold: true);
+    final res = f == null
+        ? await Share.share(text)
+        : await Share.shareXFiles([XFile(f.path)], text: text);
+    return res.status != ShareResultStatus.dismissed;
+  }
   final files = <XFile>[];
   for (final s in snags) {
-    final f = await _stamped(s, tmp);
-    if (f != null) files.add(XFile(f.path));
+    files.add(XFile((await _card(s, tmp)).path));
   }
-  final text = snags.length == 1
-      ? quickTemplate(snags.first, bold: true)
-      : [
-          for (var i = 0; i < snags.length; i++)
-            '${i + 1}. ${quickTemplate(snags[i], bold: true)}'
-        ].join('\n\n');
-  final res = files.isEmpty
-      ? await Share.share(text)
-      : await Share.shareXFiles(files, text: text);
+  final res = await Share.shareXFiles(files);
   return res.status != ShareResultStatus.dismissed;
 }
 
@@ -136,7 +256,7 @@ Future<void> _shareFile(QuickReport r, String ext, List<int> data) async {
 
 /// Excel: Sr No | Date | Tower | Area | Location | Photo | Description
 Future<void> exportQuickExcel(QuickReport r, List<QuickSnag> snags) async {
-  final heads = ['Sr No', 'Date', 'Tower', 'Area', 'Location', 'Photo', 'Description'];
+  final heads = ['Sr No', 'Date', 'Status', 'Tower', 'Area', 'Location', 'Photo', 'Description'];
   final wb = xio.Workbook();
   final sh = wb.worksheets[0];
   sh.name = 'Quick Snags';
@@ -155,6 +275,21 @@ Future<void> exportQuickExcel(QuickReport r, List<QuickSnag> snags) async {
   cell.vAlign = xio.VAlignType.center;
   cell.borders.all.lineStyle = xio.LineStyle.thin;
 
+  xio.Style statusStyle(String name, String bg, String fg) {
+    final st = wb.styles.add(name);
+    st.backColor = bg;
+    st.fontColor = fg;
+    st.bold = true;
+    st.wrapText = true;
+    st.hAlign = xio.HAlignType.center;
+    st.vAlign = xio.VAlignType.center;
+    st.borders.all.lineStyle = xio.LineStyle.thin;
+    return st;
+  }
+
+  final stOpen = statusStyle('stOpen', '#FFC7CE', '#9C0006');
+  final stClosed = statusStyle('stClosed', '#C6EFCE', '#006100');
+
   for (var c = 0; c < heads.length; c++) {
     final rg = sh.getRangeByIndex(1, c + 1);
     rg.setText(heads[c]);
@@ -165,10 +300,11 @@ Future<void> exportQuickExcel(QuickReport r, List<QuickSnag> snags) async {
   sh.setColumnWidthInPixels(1, 50);
   sh.setColumnWidthInPixels(2, 125);
   sh.setColumnWidthInPixels(3, 80);
-  sh.setColumnWidthInPixels(4, 110);
-  sh.setColumnWidthInPixels(5, 140);
-  sh.setColumnWidthInPixels(6, 165);
-  sh.setColumnWidthInPixels(7, 300);
+  sh.setColumnWidthInPixels(4, 80);
+  sh.setColumnWidthInPixels(5, 110);
+  sh.setColumnWidthInPixels(6, 140);
+  sh.setColumnWidthInPixels(7, 165);
+  sh.setColumnWidthInPixels(8, 300);
 
   for (var i = 0; i < snags.length; i++) {
     final s = snags[i];
@@ -177,15 +313,18 @@ Future<void> exportQuickExcel(QuickReport r, List<QuickSnag> snags) async {
     sh.setRowHeightInPixels(row, rowPx.toDouble());
     sh.getRangeByIndex(row, 1).setNumber((i + 1).toDouble());
     sh.getRangeByIndex(row, 2).setText(fmtDT(s.date));
-    sh.getRangeByIndex(row, 3).setText(s.tower);
-    sh.getRangeByIndex(row, 4).setText(s.area);
-    sh.getRangeByIndex(row, 5).setText(s.location);
-    sh.getRangeByIndex(row, 7).setText(s.description);
+    final stat = sh.getRangeByIndex(row, 3);
+    stat.setText(s.closed ? 'Closed' : 'Open');
+    stat.cellStyle = s.closed ? stClosed : stOpen;
+    sh.getRangeByIndex(row, 4).setText(s.tower);
+    sh.getRangeByIndex(row, 5).setText(s.area);
+    sh.getRangeByIndex(row, 6).setText(s.location);
+    sh.getRangeByIndex(row, 8).setText(s.description);
     final b = await _bytes(s.photo);
     if (b != null) {
       final im = await decodeImageFromList(b);
       final k = math.min(boxW / im.width, boxH / im.height);
-      final pic = sh.pictures.addStream(row, 6, b);
+      final pic = sh.pictures.addStream(row, 7, b);
       pic.width = math.max(1, (im.width * k).round());
       pic.height = math.max(1, (im.height * k).round());
       im.dispose();
@@ -219,6 +358,31 @@ Future<void> exportQuickPdf(QuickReport r, List<QuickSnag> snags) async {
         ),
       );
 
+  // coloured status badge: Open = red, Closed = green
+  pw.Widget statusRow(bool closed) => pw.Padding(
+        padding: const pw.EdgeInsets.only(bottom: 3),
+        child: pw.Row(
+          children: [
+            pw.SizedBox(width: 55, child: pw.Text('Status:', style: bold(9))),
+            pw.Container(
+              padding: const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: pw.BoxDecoration(
+                color: closed ? PdfColors.green700 : PdfColors.red700,
+                borderRadius: pw.BorderRadius.circular(3),
+              ),
+              child: pw.Text(
+                closed ? 'CLOSED' : 'OPEN',
+                style: pw.TextStyle(
+                    fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.white),
+              ),
+            ),
+          ],
+        ),
+      );
+
+  final nClosed = snags.where((e) => e.closed).length;
+  final nOpen = snags.length - nClosed;
+
   final body = <pw.Widget>[];
   for (var i = 0; i < snags.length; i++) {
     final s = snags[i];
@@ -242,6 +406,7 @@ Future<void> exportQuickPdf(QuickReport r, List<QuickSnag> snags) async {
                 pw.Text(s.description.isEmpty ? '(no description)' : s.description,
                     style: bold(13)),
                 pw.SizedBox(height: 4),
+                statusRow(s.closed),
                 if (s.tower.isNotEmpty) kv('Tower:', s.tower),
                 if (s.area.isNotEmpty) kv('Area:', s.area),
                 if (s.location.isNotEmpty) kv('Location:', s.location),
@@ -261,9 +426,24 @@ Future<void> exportQuickPdf(QuickReport r, List<QuickSnag> snags) async {
     header: (ctx) => pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: [
-        pw.Text(
-          'Title: ${r.title}     Created: ${fmtDate(r.created)}     No. Items: ${snags.length}',
-          style: bold(10),
+        pw.RichText(
+          text: pw.TextSpan(
+            style: bold(10),
+            children: [
+              pw.TextSpan(
+                  text:
+                      'Title: ${r.title}     Created: ${fmtDate(r.created)}     No. Items: ${snags.length}     '),
+              pw.TextSpan(
+                  text: 'Open: $nOpen',
+                  style: pw.TextStyle(
+                      fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.red700)),
+              pw.TextSpan(text: '     '),
+              pw.TextSpan(
+                  text: 'Closed: $nClosed',
+                  style: pw.TextStyle(
+                      fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.green700)),
+            ],
+          ),
         ),
         if (Store.i.company.isNotEmpty)
           pw.Text(Store.i.company, style: const pw.TextStyle(fontSize: 9)),

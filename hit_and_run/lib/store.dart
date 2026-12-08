@@ -17,6 +17,8 @@ class Store extends ChangeNotifier {
   bool external = false; // true = data lives in /storage/emulated/0/HitAndRun
   List<Folder> folders = [];
   List<QuickReport> quickReports = [];
+  // one-tap location presets for Quick snag (editable, saved with the data)
+  List<String> quickLocations = ['NTA', 'House Keeping', 'Lobby'];
   String company = '';
   int _n = 0;
   final ImagePicker _picker = ImagePicker();
@@ -108,6 +110,9 @@ class Store extends ChangeNotifier {
       try {
         final j = jsonDecode(await f.readAsString());
         company = j['company'] ?? '';
+        if (j['quickLocations'] is List) {
+          quickLocations = List<String>.from(j['quickLocations']);
+        }
         quickReports = (j['quick'] as List? ?? [])
             .map((e) => QuickReport.fromJson(Map<String, dynamic>.from(e)))
             .toList();
@@ -130,13 +135,23 @@ class Store extends ChangeNotifier {
     }
   }
 
-  Future<void> save() async {
+  Future<void> _saveChain = Future.value();
+
+  /// Saves are queued one after another, so quick successive auto-saves never
+  /// collide while writing the file.
+  Future<void> save() {
+    _saveChain = _saveChain.then((_) => _doSave()).catchError((_) {});
+    return _saveChain;
+  }
+
+  Future<void> _doSave() async {
     // write to a temp file first so a crash never leaves a half-written data.json
     final tmp = File('${dir.path}/data.json.tmp');
     await tmp.writeAsString(jsonEncode({
       'company': company,
       'folders': folders.map((e) => e.toJson()).toList(),
       'quick': quickReports.map((e) => e.toJson()).toList(),
+      'quickLocations': quickLocations,
     }), flush: true);
     await tmp.rename('${dir.path}/data.json');
     notifyListeners();

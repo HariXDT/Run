@@ -1,11 +1,14 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'models.dart';
 import 'quick_export.dart';
 import 'quick_settings.dart';
 import 'store.dart';
+import 'widgets.dart';
 
-/// Add or edit one snag: photo, description, tower, area, location.
+/// Add or edit one snag. Everything is saved automatically as you type or
+/// change something - there is no Save button to forget.
 class QuickSnagEditScreen extends StatefulWidget {
   final QuickReport report;
   final QuickSnag? snag; // null = new snag
@@ -15,25 +18,43 @@ class QuickSnagEditScreen extends StatefulWidget {
   State<QuickSnagEditScreen> createState() => _QuickSnagEditScreenState();
 }
 
-class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> {
-  late final TextEditingController _tower =
-      TextEditingController(text: widget.snag?.tower ?? QuickSettings.i.lastTower);
-  late final TextEditingController _area =
-      TextEditingController(text: widget.snag?.area ?? QuickSettings.i.lastArea);
-  late final TextEditingController _loc = TextEditingController(text: widget.snag?.location ?? '');
-  late final TextEditingController _desc =
-      TextEditingController(text: widget.snag?.description ?? '');
-  late String? _origPhoto = widget.snag?.photo;
-  late String? _photo = widget.snag?.photo;
+class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsBindingObserver {
+  QuickSnag? _snag; // stays null until there is something worth saving
+  late final TextEditingController _tower;
+  late final TextEditingController _area;
+  late final TextEditingController _loc;
+  late final TextEditingController _desc;
+  String? _photo;
+  bool _closed = false;
   bool _busy = false;
-  bool _done = false; // true once saved, so the photo is kept
+  bool _dirty = false;
+  bool _saved = true;
+  Timer? _timer;
 
-  bool get _isNew => widget.snag == null;
+  bool get _isAddFlow => widget.snag == null;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _snag = widget.snag;
+    _tower = TextEditingController(text: _snag?.tower ?? QuickSettings.i.lastTower);
+    _area = TextEditingController(text: _snag?.area ?? QuickSettings.i.lastArea);
+    _loc = TextEditingController(text: _snag?.location ?? '');
+    _desc = TextEditingController(text: _snag?.description ?? '');
+    _photo = _snag?.photo;
+    _closed = _snag?.closed ?? false;
+  }
 
   @override
   void dispose() {
-    // leaving without saving: remove a photo that was taken but never saved
-    if (!_done && _photo != null && _photo != _origPhoto) Store.i.deletePhotoFile(_photo);
+    WidgetsBinding.instance.removeObserver(this);
+    _timer?.cancel();
+    if (_dirty && _applyToModel()) {
+      QuickSettings.i.remember(_tower.text, _area.text);
+      unawaited(Store.i.save());
+      unawaited(QuickSettings.i.save());
+    }
     _tower.dispose();
     _area.dispose();
     _loc.dispose();
@@ -41,96 +62,149 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> {
     super.dispose();
   }
 
+  // save when the app goes to the background, too
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _flush();
+  }
+
   void _toast(String m) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
 
-  Future<void> _pick(bool camera) async {
-    final names = await Store.i.pickPhotos(camera: camera);
-    if (names.isEmpty) return;
-    if (_photo != null && _photo != _origPhoto) Store.i.deletePhotoFile(_photo);
-    setState(() => _photo = names.first);
-  }
+  bool get _hasContent =>
+      _photo != null || _desc.text.trim().isNotEmpty || _loc.text.trim().isNotEmpty;
 
-  /// Saves the snag. Returns it, or null if something is missing.
-  Future<QuickSnag?> _save() async {
-    if (_desc.text.trim().isEmpty) {
-      _toast('Describe the issue');
-      return null;
+  /// Copies the form into the snag (creating it the first time there is content).
+  bool _applyToModel() {
+    if (_snag == null) {
+      if (!_hasContent) return false;
+      _snag = QuickSnag(id: Store.i.newId(), date: DateTime.now());
+      widget.report.snags.insert(0, _snag!);
     }
-    final s = widget.snag ?? QuickSnag(id: Store.i.newId(), date: DateTime.now());
-    s
+    _snag!
       ..tower = _tower.text.trim()
       ..area = _area.text.trim()
       ..location = _loc.text.trim()
       ..description = _desc.text.trim()
+      ..closed = _closed
       ..photo = _photo;
-    if (_origPhoto != null && _origPhoto != _photo) Store.i.deletePhotoFile(_origPhoto);
-    if (_isNew) widget.report.snags.insert(0, s);
-    _done = true;
-    QuickSettings.i.remember(s.tower, s.area);
-    await QuickSettings.i.save();
+    return true;
+  }
+
+  /// Something changed: save in half a second (typing), keeps the screen light.
+  void _changed() {
+    _dirty = true;
+    _timer?.cancel();
+    _timer = Timer(const Duration(milliseconds: 500), _flush);
+    if (_saved) setState(() => _saved = false);
+  }
+
+  Future<void> _flush() async {
+    _timer?.cancel();
+    if (!_dirty) return;
+    _dirty = false;
+    if (_applyToModel()) {
+      QuickSettings.i.remember(_tower.text, _area.text);
+      await Store.i.save();
+      unawaited(QuickSettings.i.save());
+    }
+    if (mounted) setState(() => _saved = true);
+  }
+
+  Future<void> _pick(bool camera) async {
+    final names = await Store.i.pickPhotos(camera: camera);
+    if (names.isEmpty) return;
+    final old = _photo;
+    setState(() => _photo = names.first);
+    _dirty = true;
+    await _flush(); // photos are saved straight away
+    if (old != null && old != _photo) Store.i.deletePhotoFile(old);
+  }
+
+  Future<void> _share() async {
+    await _flush();
+    if (_snag == null) {
+      _toast('Add a photo or a description first');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final sent = await shareQuickWhatsApp([_snag!]);
+      if (mounted && !sent) _toast('Share cancelled - the snag is saved');
+    } catch (e) {
+      if (mounted) _toast('Could not share: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// Saved already - clear the form for the next snag (tower and area stay).
+  Future<void> _next() async {
+    await _flush();
+    if (!mounted) return;
+    setState(() {
+      _snag = null;
+      _photo = null;
+      _closed = false;
+      _dirty = false;
+      _loc.clear();
+      _desc.clear();
+    });
+    _toast('Saved - add the next one');
+  }
+
+  Future<void> _delete() async {
+    if (!await confirm(context, 'Delete this snag?')) return;
+    _timer?.cancel();
+    _dirty = false;
+    Store.i.deletePhotoFile(_photo);
+    if (_snag != null) widget.report.snags.remove(_snag);
+    _snag = null;
     await Store.i.save();
-    return s;
+    if (mounted) Navigator.pop(context);
   }
 
-  Future<void> _saveAndClose({bool share = false}) async {
-    setState(() => _busy = true);
-    try {
-      final s = await _save();
-      if (s == null) return;
-      if (share) {
-        final sent = await shareQuickWhatsApp([s]);
-        if (mounted && !sent) _toast('Saved (WhatsApp share was cancelled)');
-      }
-      if (mounted) Navigator.pop(context);
-    } catch (e) {
-      if (mounted) _toast('Something went wrong: $e');
-    } finally {
-      if (mounted) setState(() => _busy = false);
+  Future<void> _done() async {
+    await _flush();
+    if (mounted) Navigator.pop(context);
+  }
+
+  Future<void> _addPreset() async {
+    final v = await askText(context, 'New location preset', hint: 'e.g. Parking');
+    if (v == null || v.isEmpty) return;
+    if (!Store.i.quickLocations.contains(v)) {
+      Store.i.quickLocations.add(v);
+      await Store.i.save();
     }
+    if (!mounted) return;
+    setState(() => _loc.text = v);
+    _changed();
   }
 
-  /// Saves, then clears the form for the next snag (tower and area are kept).
-  Future<void> _saveAndNext() async {
-    setState(() => _busy = true);
-    try {
-      final s = await _save();
-      if (s == null) return;
-      _toast('Saved - add the next one');
-      setState(() {
-        _photo = null;
-        _origPhoto = null;
-        _done = false;
-        _loc.clear();
-        _desc.clear();
-      });
-    } catch (e) {
-      if (mounted) _toast('Something went wrong: $e');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
+  Widget _section(String t) => Padding(
+        padding: const EdgeInsets.only(top: 18, bottom: 8),
+        child: Text(t,
+            style: Theme.of(context)
+                .textTheme
+                .labelLarge
+                ?.copyWith(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.bold)),
+      );
 
-  @override
-  Widget build(BuildContext context) {
-    final towers = QuickSettings.i.towers;
-    return Scaffold(
-      appBar: AppBar(title: Text(_isNew ? 'Add snag' : 'Edit snag')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          GestureDetector(
-            onTap: _busy ? null : () => _pick(true),
-            child: AspectRatio(
-              aspectRatio: 4 / 3,
-              child: Container(
-                decoration: BoxDecoration(
-                  color: Colors.black12,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: _photo == null
-                    ? const Center(
+  Widget _photoBox() {
+    final scheme = Theme.of(context).colorScheme;
+    return AspectRatio(
+      aspectRatio: 4 / 3,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            GestureDetector(
+              onTap: _busy ? null : () => _pick(true),
+              child: _photo == null
+                  ? Container(
+                      color: scheme.surfaceContainerHighest,
+                      child: const Center(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -139,94 +213,212 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> {
                             Text('Tap to take photo'),
                           ],
                         ),
-                      )
-                    : Image.file(File(Store.i.photoPath(_photo!)),
-                        fit: BoxFit.cover, width: double.infinity),
+                      ),
+                    )
+                  : Image.file(File(Store.i.photoPath(_photo!)), fit: BoxFit.cover),
+            ),
+            Positioned(
+              right: 8,
+              bottom: 8,
+              child: Row(
+                children: [
+                  IconButton.filledTonal(
+                    tooltip: 'Camera',
+                    onPressed: _busy ? null : () => _pick(true),
+                    icon: const Icon(Icons.photo_camera),
+                  ),
+                  const SizedBox(width: 6),
+                  IconButton.filledTonal(
+                    tooltip: 'Gallery',
+                    onPressed: _busy ? null : () => _pick(false),
+                    icon: const Icon(Icons.photo_library),
+                  ),
+                ],
               ),
             ),
-          ),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              onPressed: _busy ? null : () => _pick(false),
-              icon: const Icon(Icons.photo_library_outlined),
-              label: const Text('Pick from gallery'),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _locationChips() {
+    final cur = _loc.text.trim().toLowerCase();
+    return Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      children: [
+        for (final p in Store.i.quickLocations)
+          GestureDetector(
+            onLongPress: () async {
+              if (await confirm(context, 'Remove "$p" from the presets?')) {
+                Store.i.quickLocations.remove(p);
+                await Store.i.save();
+                if (mounted) setState(() {});
+              }
+            },
+            child: ChoiceChip(
+              label: Text(p),
+              selected: cur == p.toLowerCase(),
+              onSelected: (v) {
+                setState(() => _loc.text = v ? p : '');
+                _changed();
+              },
             ),
           ),
+        ActionChip(
+          avatar: const Icon(Icons.add, size: 18),
+          label: const Text('Add'),
+          onPressed: _addPreset,
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final towers = QuickSettings.i.towers;
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(_isAddFlow ? 'Add snag' : 'Edit snag'),
+            Row(
+              children: [
+                Icon(_saved ? Icons.cloud_done_outlined : Icons.sync,
+                    size: 13, color: _saved ? Colors.green : Colors.orange),
+                const SizedBox(width: 4),
+                Text(_saved ? 'Saved automatically' : 'Saving...',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.normal)),
+              ],
+            ),
+          ],
+        ),
+        actions: [
+          if (_snag != null)
+            IconButton(tooltip: 'Delete', icon: const Icon(Icons.delete_outline), onPressed: _delete),
+          IconButton(tooltip: 'Done', icon: const Icon(Icons.check), onPressed: _done),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        children: [
+          _photoBox(),
+          _section('WHAT IS THE ISSUE?'),
           TextField(
             controller: _desc,
             minLines: 2,
             maxLines: 4,
             textCapitalization: TextCapitalization.sentences,
+            onChanged: (_) => _changed(),
             decoration: const InputDecoration(
                 labelText: 'Description',
                 hintText: 'Describe the issue',
                 border: OutlineInputBorder()),
           ),
-          const SizedBox(height: 12),
+          _section('LOCATION'),
+          _locationChips(),
+          const SizedBox(height: 10),
           TextField(
-            controller: _tower,
-            textCapitalization: TextCapitalization.words,
-            decoration: const InputDecoration(labelText: 'Tower', border: OutlineInputBorder()),
+            controller: _loc,
+            textCapitalization: TextCapitalization.sentences,
+            onChanged: (_) => _changed(),
+            decoration: const InputDecoration(
+                labelText: 'Location',
+                hintText: 'Pick a preset above or type',
+                helperText: 'Long-press a preset to remove it',
+                border: OutlineInputBorder()),
+          ),
+          _section('WHERE IN THE BUILDING?'),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _tower,
+                  textCapitalization: TextCapitalization.words,
+                  onChanged: (_) => _changed(),
+                  decoration:
+                      const InputDecoration(labelText: 'Tower', border: OutlineInputBorder()),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TextField(
+                  controller: _area,
+                  textCapitalization: TextCapitalization.words,
+                  onChanged: (_) => _changed(),
+                  decoration: const InputDecoration(
+                      labelText: 'Area / Floor', border: OutlineInputBorder()),
+                ),
+              ),
+            ],
           ),
           if (towers.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(top: 6),
+              padding: const EdgeInsets.only(top: 8),
               child: Wrap(
                 spacing: 6,
                 children: [
                   for (final t in towers)
-                    ActionChip(label: Text(t), onPressed: () => setState(() => _tower.text = t)),
+                    ActionChip(
+                      label: Text(t),
+                      onPressed: () {
+                        setState(() => _tower.text = t);
+                        _changed();
+                      },
+                    ),
                 ],
               ),
             ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _area,
-            textCapitalization: TextCapitalization.words,
-            decoration: const InputDecoration(
-                labelText: 'Area / Floor', hintText: 'e.g. 7th Floor', border: OutlineInputBorder()),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _loc,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(
-                labelText: 'Location',
-                hintText: 'e.g. Flat 704 bathroom',
-                border: OutlineInputBorder()),
-          ),
-          const SizedBox(height: 20),
+          _section('STATUS'),
           SizedBox(
-            height: 52,
-            child: FilledButton.icon(
-              onPressed: _busy ? null : () => _saveAndClose(share: true),
-              icon: const Icon(Icons.chat),
-              label: const Text('Save & share on WhatsApp'),
+            width: double.infinity,
+            child: SegmentedButton<bool>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(
+                    value: false, label: Text('Open'), icon: Icon(Icons.error_outline)),
+                ButtonSegment(
+                    value: true, label: Text('Closed'), icon: Icon(Icons.check_circle_outline)),
+              ],
+              selected: {_closed},
+              onSelectionChanged: (v) {
+                setState(() => _closed = v.first);
+                _changed();
+              },
             ),
           ),
-          const SizedBox(height: 10),
-          Row(
+        ],
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: Row(
             children: [
               Expanded(
-                child: OutlinedButton(
-                  onPressed: _busy ? null : () => _saveAndClose(),
-                  child: const Text('Save'),
+                child: FilledButton.icon(
+                  onPressed: _busy ? null : _share,
+                  icon: _busy
+                      ? const SizedBox(
+                          width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.chat),
+                  label: const Text('WhatsApp'),
                 ),
               ),
-              if (_isNew) ...[
+              if (_isAddFlow) ...[
                 const SizedBox(width: 10),
                 Expanded(
-                  child: OutlinedButton(
-                    onPressed: _busy ? null : _saveAndNext,
-                    child: const Text('Save & add next'),
+                  child: OutlinedButton.icon(
+                    onPressed: _busy ? null : _next,
+                    icon: const Icon(Icons.add_a_photo),
+                    label: const Text('Next snag'),
                   ),
                 ),
               ],
             ],
           ),
-          const SizedBox(height: 24),
-        ],
+        ),
       ),
     );
   }

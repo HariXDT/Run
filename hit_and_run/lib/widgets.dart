@@ -34,3 +34,30 @@ Future<bool> confirm(BuildContext context, String title, {String? body}) async {
   );
   return ok == true;
 }
+
+/// Small coloured pill: red OPEN / green CLOSED.
+class StatusBadge extends StatelessWidget {
+  final bool closed;
+  final bool small;
+  const StatusBadge({super.key, required this.closed, this.small = true});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: small ? 6 : 10, vertical: small ? 1 : 3),
+      decoration: BoxDecoration(
+        color: closed ? Colors.green.shade700 : Colors.red.shade700,
+        borderRadius: BorderRadius.circular(small ? 4 : 6),
+      ),
+      child: Text(
+        closed ? 'CLOSED' : 'OPEN',
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: small ? 10 : 12,
+          fontWeight: FontWeight.bold,
+          letterSpacing: 0.5,
+        ),
+      ),
+    );
+  }
+}

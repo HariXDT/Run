@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'models.dart';
 import 'store.dart';
 import 'annotate_screen.dart';
+import 'widgets.dart';
 
 class ItemScreen extends StatefulWidget {
   final Report report;
@@ -13,15 +15,19 @@ class ItemScreen extends StatefulWidget {
   State<ItemScreen> createState() => _ItemScreenState();
 }
 
-class _ItemScreenState extends State<ItemScreen> {
+class _ItemScreenState extends State<ItemScreen> with WidgetsBindingObserver {
   late Item it;
   late TextEditingController desc;
   late TextEditingController remark;
   late TextEditingController loc;
+  Timer? _timer;
+  bool _dirty = false;
+  bool _saved = true;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     it = widget.item?.copy() ?? Item(id: Store.i.newId(), date: DateTime.now());
     desc = TextEditingController(text: it.description);
     remark = TextEditingController(text: it.remark);
@@ -31,10 +37,65 @@ class _ItemScreenState extends State<ItemScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _timer?.cancel();
+    // leaving the screen: save anything not saved yet
+    if (_dirty && _apply()) unawaited(Store.i.save());
     desc.dispose();
     remark.dispose();
     loc.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _flush();
+  }
+
+  bool get _hasContent =>
+      desc.text.trim().isNotEmpty ||
+      remark.text.trim().isNotEmpty ||
+      loc.text.trim().isNotEmpty ||
+      it.photos.isNotEmpty ||
+      it.desnagPhoto != null;
+
+  /// Puts the form into the report (a new snag is added once it has content).
+  bool _apply() {
+    it.description = desc.text.trim();
+    it.remark = remark.text.trim();
+    it.location = loc.text.trim();
+    final list = widget.report.items;
+    final idx = list.indexWhere((e) => e.id == it.id);
+    if (idx >= 0) {
+      list[idx] = it;
+      return true;
+    }
+    if (!_hasContent) return false;
+    list.add(it);
+    return true;
+  }
+
+  /// Typing: save half a second after the last key.
+  void _touch() {
+    _dirty = true;
+    _timer?.cancel();
+    _timer = Timer(const Duration(milliseconds: 500), _flush);
+    if (_saved) setState(() => _saved = false);
+  }
+
+  /// Taps, photos, dates: save straight away.
+  Future<void> _touchNow() async {
+    _dirty = true;
+    if (mounted) setState(() {});
+    await _flush();
+  }
+
+  Future<void> _flush() async {
+    _timer?.cancel();
+    if (!_dirty) return;
+    _dirty = false;
+    if (_apply()) await Store.i.save();
+    if (mounted) setState(() => _saved = true);
   }
 
   Future<void> _pickDate(DateTime initial, ValueChanged<DateTime> onPicked) async {
@@ -44,12 +105,18 @@ class _ItemScreenState extends State<ItemScreen> {
       firstDate: DateTime(2000),
       lastDate: DateTime(2100),
     );
-    if (d != null) setState(() => onPicked(d));
+    if (d != null) {
+      setState(() => onPicked(d));
+      await _touchNow();
+    }
   }
 
   Future<void> _addPhotos(bool camera) async {
     final n = await Store.i.pickPhotos(camera: camera, multi: true);
-    if (n.isNotEmpty) setState(() => it.photos.addAll(n));
+    if (n.isNotEmpty) {
+      setState(() => it.photos.addAll(n));
+      await _touchNow();
+    }
   }
 
   Future<void> _setDesnagPhoto(bool camera) async {
@@ -59,6 +126,7 @@ class _ItemScreenState extends State<ItemScreen> {
         it.desnagPhoto = n.first;
         it.desnagDate ??= DateTime.now();
       });
+      await _touchNow();
     }
   }
 
@@ -107,18 +175,8 @@ class _ItemScreenState extends State<ItemScreen> {
     );
   }
 
-  Future<void> _save() async {
-    it.description = desc.text.trim();
-    it.remark = remark.text.trim();
-    it.location = loc.text.trim();
-    final list = widget.report.items;
-    final idx = list.indexWhere((e) => e.id == it.id);
-    if (idx >= 0) {
-      list[idx] = it;
-    } else {
-      list.add(it);
-    }
-    await Store.i.save();
+  Future<void> _done() async {
+    await _flush();
     if (mounted) Navigator.pop(context);
   }
 
@@ -141,6 +199,7 @@ class _ItemScreenState extends State<ItemScreen> {
         await Store.i.save();
       }
       setState(() => it.folder = name);
+      await _touchNow();
     }
   }
 
@@ -156,6 +215,8 @@ class _ItemScreenState extends State<ItemScreen> {
       ),
     );
     if (ok == true) {
+      _timer?.cancel();
+      _dirty = false;
       widget.report.items.removeWhere((e) => e.id == it.id);
       await Store.i.save();
       if (mounted) Navigator.pop(context);
@@ -166,11 +227,25 @@ class _ItemScreenState extends State<ItemScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.item == null ? 'New snag' : 'Edit snag'),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(widget.item == null ? 'New snag' : 'Edit snag'),
+            Row(
+              children: [
+                Icon(_saved ? Icons.cloud_done_outlined : Icons.sync,
+                    size: 13, color: _saved ? Colors.green : Colors.orange),
+                const SizedBox(width: 4),
+                Text(_saved ? 'Saved automatically' : 'Saving...',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.normal)),
+              ],
+            ),
+          ],
+        ),
         actions: [
-          if (widget.item != null)
+          if (widget.item != null || widget.report.items.any((e) => e.id == it.id))
             IconButton(icon: const Icon(Icons.delete_outline), onPressed: _delete),
-          IconButton(icon: const Icon(Icons.check), onPressed: _save),
+          IconButton(tooltip: 'Done', icon: const Icon(Icons.check), onPressed: _done),
         ],
       ),
       body: ListView(
@@ -190,11 +265,15 @@ class _ItemScreenState extends State<ItemScreen> {
               ButtonSegment(value: 'Civil', label: Text('Civil')),
             ],
             selected: {it.trade},
-            onSelectionChanged: (s) => setState(() => it.trade = s.first),
+            onSelectionChanged: (s) {
+              setState(() => it.trade = s.first);
+              _touchNow();
+            },
           ),
           const SizedBox(height: 12),
           TextField(
             controller: desc,
+            onChanged: (_) => _touch(),
             minLines: 2,
             maxLines: 5,
             decoration: const InputDecoration(labelText: 'Description', border: OutlineInputBorder()),
@@ -210,7 +289,10 @@ class _ItemScreenState extends State<ItemScreen> {
                     const DropdownMenuItem(value: '', child: Text(kUngrouped)),
                     for (final f in widget.report.folders) DropdownMenuItem(value: f, child: Text(f)),
                   ],
-                  onChanged: (v) => setState(() => it.folder = v ?? ''),
+                  onChanged: (v) {
+                    setState(() => it.folder = v ?? '');
+                    _touchNow();
+                  },
                 ),
               ),
               IconButton(
@@ -223,6 +305,7 @@ class _ItemScreenState extends State<ItemScreen> {
           const SizedBox(height: 12),
           TextField(
             controller: loc,
+            onChanged: (_) => _touch(),
             decoration: const InputDecoration(labelText: 'Location', border: OutlineInputBorder()),
           ),
           const SizedBox(height: 12),
@@ -235,7 +318,10 @@ class _ItemScreenState extends State<ItemScreen> {
               DropdownMenuItem(value: 'Medium', child: Text('Medium')),
               DropdownMenuItem(value: 'Low', child: Text('Low')),
             ],
-            onChanged: (v) => setState(() => it.priority = v ?? ''),
+            onChanged: (v) {
+              setState(() => it.priority = v ?? '');
+              _touchNow();
+            },
           ),
           const SizedBox(height: 20),
           Text('Photos (${it.photos.length}) - optional', style: Theme.of(context).textTheme.titleMedium),
@@ -245,7 +331,10 @@ class _ItemScreenState extends State<ItemScreen> {
             runSpacing: 8,
             children: [
               for (final p in it.photos)
-                _tile(p, onRemove: () => setState(() => it.photos.remove(p))),
+                _tile(p, onRemove: () {
+                  setState(() => it.photos.remove(p));
+                  _touchNow();
+                }),
             ],
           ),
           const SizedBox(height: 8),
@@ -268,17 +357,17 @@ class _ItemScreenState extends State<ItemScreen> {
             children: [
               Text('De-snagging', style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(width: 10),
-              Chip(
-                label: Text(it.closed ? 'Closed' : 'Open'),
-                backgroundColor: it.closed ? Colors.green.shade100 : Colors.orange.shade100,
-              ),
+              StatusBadge(closed: it.closed, small: false),
             ],
           ),
           const SizedBox(height: 8),
           if (it.desnagPhoto != null)
             Align(
               alignment: Alignment.centerLeft,
-              child: _tile(it.desnagPhoto!, onRemove: () => setState(() => it.desnagPhoto = null)),
+              child: _tile(it.desnagPhoto!, onRemove: () {
+                setState(() => it.desnagPhoto = null);
+                _touchNow();
+              }),
             ),
           const SizedBox(height: 8),
           Row(
@@ -304,7 +393,10 @@ class _ItemScreenState extends State<ItemScreen> {
                     Text(fmtDate(it.desnagDate)),
                     IconButton(
                       icon: const Icon(Icons.clear),
-                      onPressed: () => setState(() => it.desnagDate = null),
+                      onPressed: () {
+                        setState(() => it.desnagDate = null);
+                        _touchNow();
+                      },
                     ),
                   ]),
             onTap: () => _pickDate(it.desnagDate ?? DateTime.now(), (d) => it.desnagDate = d),
@@ -312,12 +404,18 @@ class _ItemScreenState extends State<ItemScreen> {
           const SizedBox(height: 8),
           TextField(
             controller: remark,
+            onChanged: (_) => _touch(),
             minLines: 1,
             maxLines: 4,
             decoration: const InputDecoration(labelText: 'Remark', border: OutlineInputBorder()),
           ),
           const SizedBox(height: 24),
-          FilledButton.icon(onPressed: _save, icon: const Icon(Icons.save), label: const Text('Save')),
+          FilledButton.icon(onPressed: _done, icon: const Icon(Icons.check), label: const Text('Done')),
+          const SizedBox(height: 6),
+          const Center(
+            child: Text('Changes are saved automatically',
+                style: TextStyle(fontSize: 12, color: Colors.grey)),
+          ),
           const SizedBox(height: 40),
         ],
       ),

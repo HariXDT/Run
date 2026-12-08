@@ -2,11 +2,13 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'models.dart';
 import 'quick_export.dart';
+import 'quick_settings.dart';
 import 'quick_snag_edit.dart';
 import 'store.dart';
 import 'widgets.dart';
 
-/// One quick report: the saved snags, with export (Excel / PDF / WhatsApp) at the top.
+/// One quick report: the saved snags as a list or as boxes, with filters,
+/// sorting and export (Excel / PDF / WhatsApp) at the top.
 class QuickReportScreen extends StatefulWidget {
   final QuickReport report;
   const QuickReportScreen({super.key, required this.report});
@@ -18,21 +20,85 @@ class QuickReportScreen extends StatefulWidget {
 class _QuickReportScreenState extends State<QuickReportScreen> {
   final Set<String> _sel = {};
   bool _busy = false;
+  String _status = 'All'; // All | Open | Closed
+  String? _locFilter; // null = every location
+  String _sort = 'newest'; // newest | oldest | location | open
 
   QuickReport get r => widget.report;
+  bool get _grid => QuickSettings.i.gridView;
 
-  List<QuickSnag> get _targets {
-    if (_sel.isEmpty) return r.snags;
-    return r.snags.where((s) => _sel.contains(s.id)).toList();
+  List<QuickSnag> _sorted(Iterable<QuickSnag> src) {
+    final l = src.toList();
+    switch (_sort) {
+      case 'oldest':
+        l.sort((a, b) => a.date.compareTo(b.date));
+        break;
+      case 'location':
+        l.sort((a, b) {
+          final c = a.location.toLowerCase().compareTo(b.location.toLowerCase());
+          return c != 0 ? c : b.date.compareTo(a.date);
+        });
+        break;
+      case 'open':
+        l.sort((a, b) {
+          if (a.closed != b.closed) return a.closed ? 1 : -1;
+          return b.date.compareTo(a.date);
+        });
+        break;
+      default:
+        l.sort((a, b) => b.date.compareTo(a.date));
+    }
+    return l;
+  }
+
+  List<QuickSnag> get _visible => _sorted(r.snags.where((s) {
+        if (_status == 'Open' && s.closed) return false;
+        if (_status == 'Closed' && !s.closed) return false;
+        if (_locFilter != null &&
+            s.location.trim().toLowerCase() != _locFilter!.toLowerCase()) {
+          return false;
+        }
+        return true;
+      }));
+
+  /// Export / share these: the selected snags, otherwise everything you see.
+  List<QuickSnag> get _targets =>
+      _sel.isEmpty ? _visible : _sorted(r.snags.where((s) => _sel.contains(s.id)));
+
+  /// Locations in use, presets first. Value = number of snags.
+  Map<String, int> get _locations {
+    final counts = <String, int>{};
+    final names = <String, String>{}; // lowercase -> display
+    for (final s in r.snags) {
+      final n = s.location.trim();
+      if (n.isEmpty) continue;
+      names.putIfAbsent(n.toLowerCase(), () => n);
+      counts[n.toLowerCase()] = (counts[n.toLowerCase()] ?? 0) + 1;
+    }
+    final out = <String, int>{};
+    for (final p in Store.i.quickLocations) {
+      if (counts.containsKey(p.toLowerCase())) out[p] = counts[p.toLowerCase()]!;
+    }
+    final rest = names.keys
+        .where((k) => !Store.i.quickLocations.any((p) => p.toLowerCase() == k))
+        .toList()
+      ..sort();
+    for (final k in rest) {
+      out[names[k]!] = counts[k]!;
+    }
+    return out;
   }
 
   void _toast(String m) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
 
+  void _toggle(QuickSnag s) =>
+      setState(() => _sel.contains(s.id) ? _sel.remove(s.id) : _sel.add(s.id));
+
   Future<void> _export(String kind) async {
     final list = _targets;
     if (list.isEmpty) {
-      _toast('Add a snag first');
+      _toast('Nothing to export');
       return;
     }
     if (kind == 'wa' && list.length > 30) {
@@ -61,149 +127,384 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
     if (mounted) setState(() {});
   }
 
-  Widget _thumb(QuickSnag s) {
-    if (s.photo == null) return const Icon(Icons.image_not_supported_outlined, size: 40);
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(6),
-      child: Image.file(
-        File(Store.i.photoPath(s.photo!)),
-        width: 56,
-        height: 56,
-        fit: BoxFit.cover,
-        cacheWidth: 150,
-        errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined, size: 40),
+  void _open(QuickSnag s) => _sel.isNotEmpty ? _toggle(s) : _edit(s);
+
+  Widget _photo(QuickSnag s, {double? size, int cache = 300}) {
+    if (s.photo == null) {
+      return Container(
+        width: size,
+        height: size,
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        child: const Icon(Icons.image_not_supported_outlined),
+      );
+    }
+    return Image.file(
+      File(Store.i.photoPath(s.photo!)),
+      width: size,
+      height: size,
+      fit: BoxFit.cover,
+      cacheWidth: cache,
+      errorBuilder: (_, __, ___) => Container(
+        width: size,
+        height: size,
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        child: const Icon(Icons.broken_image_outlined),
       ),
+    );
+  }
+
+  // ---------------- list item ----------------
+  Widget _listItem(QuickSnag s) {
+    final picked = _sel.contains(s.id);
+    final where = [s.tower, s.area].where((e) => e.trim().isNotEmpty).join('  •  ');
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      color: picked ? Theme.of(context).colorScheme.primaryContainer : null,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => _open(s),
+        onLongPress: () => _toggle(s),
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: _photo(s, size: 78),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      s.description.isEmpty ? '(no description)' : s.description,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+                    ),
+                    const SizedBox(height: 4),
+                    if (s.location.isNotEmpty || where.isNotEmpty)
+                      Text(
+                        [if (s.location.isNotEmpty) s.location, if (where.isNotEmpty) where]
+                            .join('  •  '),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: Theme.of(context).hintColor, fontSize: 13),
+                      ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        StatusBadge(closed: s.closed),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(fmtDT(s.date),
+                              style: TextStyle(color: Theme.of(context).hintColor, fontSize: 12)),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              if (_sel.isNotEmpty)
+                Checkbox(value: picked, onChanged: (_) => _toggle(s))
+              else
+                PopupMenuButton<String>(
+                  padding: EdgeInsets.zero,
+                  onSelected: (v) async {
+                    if (v == 'wa') {
+                      setState(() => _busy = true);
+                      try {
+                        await shareQuickWhatsApp([s]);
+                      } catch (e) {
+                        if (mounted) _toast('Share failed: $e');
+                      } finally {
+                        if (mounted) setState(() => _busy = false);
+                      }
+                    } else if (v == 'status') {
+                      s.closed = !s.closed;
+                      await Store.i.save();
+                    } else if (v == 'edit') {
+                      await _edit(s);
+                    } else if (v == 'delete') {
+                      if (await confirm(context, 'Delete this snag?')) {
+                        Store.i.deletePhotoFile(s.photo);
+                        r.snags.remove(s);
+                        await Store.i.save();
+                      }
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(value: 'wa', child: Text('Share on WhatsApp')),
+                    PopupMenuItem(
+                        value: 'status',
+                        child: Text(s.closed ? 'Reopen (mark Open)' : 'Mark as Closed')),
+                    const PopupMenuItem(value: 'edit', child: Text('Edit')),
+                    const PopupMenuItem(value: 'delete', child: Text('Delete')),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ---------------- box (grid) item ----------------
+  Widget _gridItem(QuickSnag s) {
+    final picked = _sel.contains(s.id);
+    final scheme = Theme.of(context).colorScheme;
+    final where = [s.tower, s.area].where((e) => e.trim().isNotEmpty).join(' • ');
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: picked ? scheme.primary : Colors.transparent, width: 3),
+      ),
+      child: InkWell(
+        onTap: () => _open(s),
+        onLongPress: () => _toggle(s),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _photo(s, cache: 500),
+                  Positioned(top: 6, right: 6, child: StatusBadge(closed: s.closed)),
+                  if (s.location.isNotEmpty)
+                    Positioned(
+                      left: 6,
+                      bottom: 6,
+                      right: 6,
+                      child: Align(
+                        alignment: Alignment.bottomLeft,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.black54,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(s.location,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white, fontSize: 11)),
+                        ),
+                      ),
+                    ),
+                  if (_sel.isNotEmpty)
+                    Positioned(
+                      top: 6,
+                      left: 6,
+                      child: CircleAvatar(
+                        radius: 12,
+                        backgroundColor: picked ? scheme.primary : Colors.white70,
+                        child: Icon(picked ? Icons.check : null, size: 16, color: Colors.white),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    s.description.isEmpty ? '(no description)' : s.description,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    [if (where.isNotEmpty) where, fmtDate(s.date)].join('  •  '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: Theme.of(context).hintColor, fontSize: 11),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _filters() {
+    final locs = _locations;
+    final open = r.snags.where((e) => !e.closed).length;
+    final closed = r.snags.length - open;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+          child: SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<String>(
+              showSelectedIcon: false,
+              segments: [
+                ButtonSegment(value: 'All', label: Text('All (${r.snags.length})')),
+                ButtonSegment(value: 'Open', label: Text('Open ($open)')),
+                ButtonSegment(value: 'Closed', label: Text('Closed ($closed)')),
+              ],
+              selected: {_status},
+              onSelectionChanged: (v) => setState(() => _status = v.first),
+            ),
+          ),
+        ),
+        if (locs.isNotEmpty)
+          SizedBox(
+            height: 48,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: const Text('All locations'),
+                    selected: _locFilter == null,
+                    onSelected: (_) => setState(() => _locFilter = null),
+                  ),
+                ),
+                for (final e in locs.entries)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: Text('${e.key} (${e.value})'),
+                      selected: _locFilter?.toLowerCase() == e.key.toLowerCase(),
+                      onSelected: (v) => setState(() => _locFilter = v ? e.key : null),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final selecting = _sel.isNotEmpty;
-    final n = _targets.length;
     return ListenableBuilder(
-      listenable: Store.i,
-      builder: (context, _) => Scaffold(
-        appBar: AppBar(
-          leading: selecting
-              ? IconButton(
-                  icon: const Icon(Icons.close), onPressed: () => setState(_sel.clear))
-              : null,
-          title: Text(selecting ? '${_sel.length} selected' : r.title),
-          actions: [
-            if (selecting)
-              IconButton(
-                tooltip: 'Select all',
-                icon: const Icon(Icons.select_all),
-                onPressed: () => setState(() => _sel.addAll(r.snags.map((e) => e.id))),
-              ),
-            PopupMenuButton<String>(
-              tooltip: 'Export',
-              icon: const Icon(Icons.ios_share),
-              enabled: !_busy,
-              onSelected: _export,
-              itemBuilder: (_) => [
-                PopupMenuItem(
-                    value: 'xlsx',
-                    child: ListTile(
-                        leading: const Icon(Icons.table_chart),
-                        title: Text('Share Excel ($n)'))),
-                PopupMenuItem(
-                    value: 'pdf',
-                    child: ListTile(
-                        leading: const Icon(Icons.picture_as_pdf),
-                        title: Text('Share PDF ($n)'))),
-                PopupMenuItem(
-                    value: 'wa',
-                    child: ListTile(
-                        leading: const Icon(Icons.chat),
-                        title: Text('Share on WhatsApp ($n)'))),
-              ],
-            ),
-          ],
-          bottom: _busy
-              ? const PreferredSize(
-                  preferredSize: Size.fromHeight(3), child: LinearProgressIndicator())
-              : null,
-        ),
-        body: r.snags.isEmpty
-            ? const Center(
-                child: Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Text('No snags yet.\nTap "Add snag" to take a photo and describe the issue.',
-                      textAlign: TextAlign.center),
+      listenable: Listenable.merge([Store.i, QuickSettings.i]),
+      builder: (context, _) {
+        final list = _visible;
+        final n = _targets.length;
+        return Scaffold(
+          appBar: AppBar(
+            leading: selecting
+                ? IconButton(icon: const Icon(Icons.close), onPressed: () => setState(_sel.clear))
+                : null,
+            title: Text(selecting ? '${_sel.length} selected' : r.title),
+            actions: [
+              if (selecting)
+                IconButton(
+                  tooltip: 'Select all shown',
+                  icon: const Icon(Icons.select_all),
+                  onPressed: () => setState(() => _sel.addAll(list.map((e) => e.id))),
+                )
+              else ...[
+                PopupMenuButton<String>(
+                  tooltip: 'Sort',
+                  icon: const Icon(Icons.sort),
+                  initialValue: _sort,
+                  onSelected: (v) => setState(() => _sort = v),
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'newest', child: Text('Newest first')),
+                    PopupMenuItem(value: 'oldest', child: Text('Oldest first')),
+                    PopupMenuItem(value: 'location', child: Text('By location')),
+                    PopupMenuItem(value: 'open', child: Text('Open first')),
+                  ],
                 ),
-              )
-            : ListView.builder(
-                padding: const EdgeInsets.only(bottom: 90),
-                itemCount: r.snags.length,
-                itemBuilder: (_, i) {
-                  final s = r.snags[i];
-                  final picked = _sel.contains(s.id);
-                  final where = [s.tower, s.area, s.location]
-                      .where((e) => e.trim().isNotEmpty)
-                      .join('  •  ');
-                  return ListTile(
-                    selected: picked,
-                    leading: _thumb(s),
-                    title: Text(
-                      s.description.isEmpty ? '(no description)' : s.description,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    subtitle: Text('${where.isEmpty ? '' : '$where\n'}${fmtDT(s.date)}'),
-                    isThreeLine: where.isNotEmpty,
-                    trailing: selecting
-                        ? Checkbox(
-                            value: picked,
-                            onChanged: (_) => setState(
-                                () => picked ? _sel.remove(s.id) : _sel.add(s.id)))
-                        : PopupMenuButton<String>(
-                            onSelected: (v) async {
-                              if (v == 'wa') {
-                                setState(() => _busy = true);
-                                try {
-                                  await shareQuickWhatsApp([s]);
-                                } catch (e) {
-                                  if (mounted) _toast('Share failed: $e');
-                                } finally {
-                                  if (mounted) setState(() => _busy = false);
-                                }
-                              } else if (v == 'edit') {
-                                await _edit(s);
-                              } else if (v == 'delete') {
-                                final ok = await confirm(context, 'Delete this snag?');
-                                if (ok) {
-                                  Store.i.deletePhotoFile(s.photo);
-                                  r.snags.remove(s);
-                                  await Store.i.save();
-                                }
-                              }
-                            },
-                            itemBuilder: (_) => const [
-                              PopupMenuItem(value: 'wa', child: Text('Share on WhatsApp')),
-                              PopupMenuItem(value: 'edit', child: Text('Edit')),
-                              PopupMenuItem(value: 'delete', child: Text('Delete')),
-                            ],
+                IconButton(
+                  tooltip: _grid ? 'Show as list' : 'Show as boxes',
+                  icon: Icon(_grid ? Icons.view_list : Icons.grid_view),
+                  onPressed: () {
+                    QuickSettings.i.gridView = !QuickSettings.i.gridView;
+                    QuickSettings.i.save();
+                  },
+                ),
+              ],
+              PopupMenuButton<String>(
+                tooltip: 'Export',
+                icon: const Icon(Icons.ios_share),
+                enabled: !_busy,
+                onSelected: _export,
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                      value: 'xlsx',
+                      child: ListTile(
+                          leading: const Icon(Icons.table_chart),
+                          title: Text('Share Excel ($n)'))),
+                  PopupMenuItem(
+                      value: 'pdf',
+                      child: ListTile(
+                          leading: const Icon(Icons.picture_as_pdf),
+                          title: Text('Share PDF ($n)'))),
+                  PopupMenuItem(
+                      value: 'wa',
+                      child: ListTile(
+                          leading: const Icon(Icons.chat),
+                          title: Text('Share on WhatsApp ($n)'))),
+                ],
+              ),
+            ],
+            bottom: _busy
+                ? const PreferredSize(
+                    preferredSize: Size.fromHeight(3), child: LinearProgressIndicator())
+                : null,
+          ),
+          body: Column(
+            children: [
+              _filters(),
+              Expanded(
+                child: list.isEmpty
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text(
+                            r.snags.isEmpty
+                                ? 'No snags yet.\nTap "Add snag" to take a photo and describe the issue.'
+                                : 'No snags match this filter.',
+                            textAlign: TextAlign.center,
                           ),
-                    onTap: () {
-                      if (selecting) {
-                        setState(() => picked ? _sel.remove(s.id) : _sel.add(s.id));
-                      } else {
-                        _edit(s);
-                      }
-                    },
-                    onLongPress: () => setState(() => picked ? _sel.remove(s.id) : _sel.add(s.id)),
-                  );
-                },
+                        ),
+                      )
+                    : _grid
+                        ? GridView.builder(
+                            padding: const EdgeInsets.fromLTRB(12, 8, 12, 96),
+                            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 2,
+                              mainAxisSpacing: 10,
+                              crossAxisSpacing: 10,
+                              childAspectRatio: 0.76,
+                            ),
+                            itemCount: list.length,
+                            itemBuilder: (_, i) => _gridItem(list[i]),
+                          )
+                        : ListView.builder(
+                            padding: const EdgeInsets.only(top: 4, bottom: 96),
+                            itemCount: list.length,
+                            itemBuilder: (_, i) => _listItem(list[i]),
+                          ),
               ),
-        floatingActionButton: selecting
-            ? null
-            : FloatingActionButton.extended(
-                icon: const Icon(Icons.add_a_photo),
-                label: const Text('Add snag'),
-                onPressed: () => _edit(null),
-              ),
-      ),
+            ],
+          ),
+          floatingActionButton: selecting
+              ? null
+              : FloatingActionButton.extended(
+                  icon: const Icon(Icons.add_a_photo),
+                  label: const Text('Add snag'),
+                  onPressed: () => _edit(null),
+                ),
+        );
+      },
     );
   }
 }

@@ -4,6 +4,8 @@ import 'models.dart';
 import 'store.dart';
 import 'item_screen.dart';
 import 'export.dart';
+import 'quick_settings.dart';
+import 'widgets.dart';
 
 class ReportScreen extends StatefulWidget {
   final Report report;
@@ -76,12 +78,157 @@ class _ReportScreenState extends State<ReportScreen> {
     }
   }
 
+  Widget _photoOf(Item it, {double? size, int cache = 300}) {
+    if (it.photos.isEmpty) {
+      return Container(
+        width: size,
+        height: size,
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        child: const Icon(Icons.image_not_supported_outlined),
+      );
+    }
+    return Image.file(
+      File(Store.i.photoPath(it.photos.first)),
+      width: size,
+      height: size,
+      fit: BoxFit.cover,
+      cacheWidth: cache,
+      errorBuilder: (_, __, ___) => Container(
+        width: size,
+        height: size,
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        child: const Icon(Icons.broken_image_outlined),
+      ),
+    );
+  }
+
+  void _openItem(Item it) => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => ItemScreen(report: widget.report, item: it)),
+      );
+
+  Widget _listItem(Item it, int sr) {
+    final sub = [
+      it.trade,
+      if (it.location.isNotEmpty) it.location,
+      if (it.priority.isNotEmpty) it.priority,
+      fmtDate(it.date),
+    ].join('  •  ');
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => _openItem(it),
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ClipRRect(borderRadius: BorderRadius.circular(10), child: _photoOf(it, size: 78)),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('$sr. ${it.description.isEmpty ? '(no description)' : it.description}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+                    const SizedBox(height: 4),
+                    Text(sub,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: Theme.of(context).hintColor, fontSize: 13)),
+                    const SizedBox(height: 6),
+                    StatusBadge(closed: it.closed),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _gridItem(Item it, int sr) {
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      child: InkWell(
+        onTap: () => _openItem(it),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _photoOf(it, cache: 500),
+                  Positioned(top: 6, right: 6, child: StatusBadge(closed: it.closed)),
+                  Positioned(
+                    left: 6,
+                    top: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+                      decoration: BoxDecoration(
+                          color: Colors.black54, borderRadius: BorderRadius.circular(10)),
+                      child: Text('$sr',
+                          style: const TextStyle(color: Colors.white, fontSize: 11)),
+                    ),
+                  ),
+                  if (it.location.isNotEmpty)
+                    Positioned(
+                      left: 6,
+                      right: 6,
+                      bottom: 6,
+                      child: Align(
+                        alignment: Alignment.bottomLeft,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                              color: Colors.black54, borderRadius: BorderRadius.circular(10)),
+                          child: Text(it.location,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white, fontSize: 11)),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(it.description.isEmpty ? '(no description)' : it.description,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                  const SizedBox(height: 2),
+                  Text('${it.trade}  •  ${fmtDate(it.date)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: Theme.of(context).hintColor, fontSize: 11)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final r = widget.report;
     return ListenableBuilder(
-      listenable: Store.i,
+      listenable: Listenable.merge([Store.i, QuickSettings.i]),
       builder: (context, _) {
+        final grid = QuickSettings.i.gridView;
         bool pass(Item e) {
           if (filter == 'Open') return !e.closed;
           if (filter == 'Closed') return e.closed;
@@ -90,75 +237,79 @@ class _ReportScreenState extends State<ReportScreen> {
 
         final ordered = r.ordered;
         final closed = r.items.where((e) => e.closed).length;
-        final children = <Widget>[];
+        final slivers = <Widget>[];
         for (final g in r.groups(includeEmpty: true)) {
           final shown = g.value.where(pass).toList();
           if (filter != 'All' && shown.isEmpty) continue;
           final isFolder = g.key != kUngrouped;
-          children.add(Container(
-            color: Theme.of(context).colorScheme.surfaceContainerHighest,
-            padding: const EdgeInsets.only(left: 16, right: 4),
-            height: 44,
-            child: Row(
-              children: [
-                Icon(isFolder ? Icons.folder : Icons.folder_off_outlined, size: 20),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text('${g.key}  (${g.value.length})',
-                      style: const TextStyle(fontWeight: FontWeight.bold)),
-                ),
-                if (isFolder)
-                  PopupMenuButton<String>(
-                    onSelected: (_) => _deleteFolder(g.key),
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'delete', child: Text('Delete area')),
-                    ],
+          slivers.add(SliverToBoxAdapter(
+            child: Container(
+              margin: const EdgeInsets.only(top: 6),
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              padding: const EdgeInsets.only(left: 16, right: 4),
+              height: 44,
+              child: Row(
+                children: [
+                  Icon(isFolder ? Icons.folder : Icons.folder_off_outlined, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text('${g.key}  (${g.value.length})',
+                        style: const TextStyle(fontWeight: FontWeight.bold)),
                   ),
-              ],
+                  if (isFolder)
+                    PopupMenuButton<String>(
+                      onSelected: (_) => _deleteFolder(g.key),
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(value: 'delete', child: Text('Delete area')),
+                      ],
+                    ),
+                ],
+              ),
             ),
           ));
-          for (final it in shown) {
-            final sr = ordered.indexOf(it) + 1;
-            children.add(ListTile(
-              leading: SizedBox(
-                width: 56,
-                height: 56,
-                child: it.photos.isEmpty
-                    ? const Icon(Icons.image_not_supported)
-                    : ClipRRect(
-                        borderRadius: BorderRadius.circular(6),
-                        child: Image.file(
-                          File(Store.i.photoPath(it.photos.first)),
-                          fit: BoxFit.cover,
-                          cacheWidth: 200,
-                          errorBuilder: (_, __, ___) => const Icon(Icons.broken_image),
-                        ),
-                      ),
+          if (shown.isEmpty) continue;
+          if (grid) {
+            slivers.add(SliverPadding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+              sliver: SliverGrid(
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  mainAxisSpacing: 10,
+                  crossAxisSpacing: 10,
+                  childAspectRatio: 0.76,
+                ),
+                delegate: SliverChildBuilderDelegate(
+                  (_, i) => _gridItem(shown[i], ordered.indexOf(shown[i]) + 1),
+                  childCount: shown.length,
+                ),
               ),
-              title: Text('$sr. ${it.description.isEmpty ? '(no description)' : it.description}',
-                  maxLines: 2, overflow: TextOverflow.ellipsis),
-              subtitle: Text([
-                it.trade,
-                if (it.location.isNotEmpty) it.location,
-                if (it.priority.isNotEmpty) it.priority,
-                fmtDate(it.date),
-              ].join('  •  ')),
-              trailing: Chip(
-                label: Text(it.closed ? 'Closed' : 'Open'),
-                backgroundColor: it.closed ? Colors.green.shade100 : Colors.orange.shade100,
-              ),
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => ItemScreen(report: r, item: it)),
+            ));
+          } else {
+            slivers.add(SliverPadding(
+              padding: const EdgeInsets.only(top: 4),
+              sliver: SliverList(
+                delegate: SliverChildBuilderDelegate(
+                  (_, i) => _listItem(shown[i], ordered.indexOf(shown[i]) + 1),
+                  childCount: shown.length,
+                ),
               ),
             ));
           }
         }
+        slivers.add(const SliverToBoxAdapter(child: SizedBox(height: 96)));
 
         return Scaffold(
           appBar: AppBar(
             title: Text(r.title),
             actions: [
+              IconButton(
+                tooltip: grid ? 'Show as list' : 'Show as boxes',
+                icon: Icon(grid ? Icons.view_list : Icons.grid_view),
+                onPressed: () {
+                  QuickSettings.i.gridView = !QuickSettings.i.gridView;
+                  QuickSettings.i.save();
+                },
+              ),
               IconButton(
                 tooltip: 'New area',
                 icon: const Icon(Icons.create_new_folder),
@@ -190,6 +341,7 @@ class _ReportScreenState extends State<ReportScreen> {
                   children: [
                     Expanded(
                       child: SegmentedButton<String>(
+                        showSelectedIcon: false,
                         segments: ['All', 'Open', 'Closed']
                             .map((e) => ButtonSegment(value: e, label: Text(e)))
                             .toList(),
@@ -203,9 +355,9 @@ class _ReportScreenState extends State<ReportScreen> {
                 ),
               ),
               Expanded(
-                child: children.isEmpty
+                child: r.items.isEmpty || slivers.length <= 1
                     ? const Center(child: Text('No snags here.'))
-                    : ListView(children: children),
+                    : CustomScrollView(slivers: slivers),
               ),
             ],
           ),

@@ -12,6 +12,7 @@ class QuickSettings extends ChangeNotifier {
   String lastTower = '';
   String lastArea = '';
   List<String> towers = [];
+  bool gridView = false; // false = list, true = box (grid) preview
 
   Future<File> _file() async {
     final d = await getApplicationSupportDirectory();
@@ -26,6 +27,7 @@ class QuickSettings extends ChangeNotifier {
       lastTower = (m['lastTower'] ?? '') as String;
       lastArea = (m['lastArea'] ?? '') as String;
       towers = ((m['towers'] ?? []) as List).map((e) => e.toString()).toList();
+      gridView = m['gridView'] == true;
       // older versions stored a Telegram token here: rewrite the file without it
       if (m.containsKey('botToken') || m.containsKey('chatId')) await save();
     } catch (_) {}
@@ -35,7 +37,12 @@ class QuickSettings extends ChangeNotifier {
     try {
       final f = await _file();
       await f.writeAsString(
-          jsonEncode({'lastTower': lastTower, 'lastArea': lastArea, 'towers': towers}),
+          jsonEncode({
+            'lastTower': lastTower,
+            'lastArea': lastArea,
+            'towers': towers,
+            'gridView': gridView,
+          }),
           flush: true);
     } catch (_) {}
     notifyListeners();

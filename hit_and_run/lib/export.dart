@@ -44,7 +44,7 @@ Future<void> _share(Report r, String ext, List<int> data) async {
 }
 
 /// Excel columns:
-/// Sr No | Date | MEP/Civil | Area | Location | Photo 1..N (min 2) |
+/// Sr No | Date | MEP/Civil | Status | Area | Location | Photo 1..N (min 2) |
 /// Description | Priority | De-snagging Photo | De-snagging Date | Remark
 Future<void> exportExcel(Report r) async {
   final items = r.ordered; // folder by folder
@@ -57,6 +57,7 @@ Future<void> exportExcel(Report r) async {
     'Sr No',
     'Date',
     'MEP/Civil',
+    'Status',
     'Area',
     'Location',
     for (var p = 1; p <= np; p++) 'Photo $p',
@@ -66,12 +67,12 @@ Future<void> exportExcel(Report r) async {
     'De-snagging Date',
     'Remark',
   ];
-  final cPhoto0 = 6;
-  final cDesc = 6 + np;
-  final cPrio = 7 + np;
-  final cDPhoto = 8 + np;
-  final cDDate = 9 + np;
-  final cRemark = 10 + np;
+  final cPhoto0 = 7;
+  final cDesc = 7 + np;
+  final cPrio = 8 + np;
+  final cDPhoto = 9 + np;
+  final cDDate = 10 + np;
+  final cRemark = 11 + np;
 
   final wb = xio.Workbook();
   final sh = wb.worksheets[0];
@@ -91,6 +92,22 @@ Future<void> exportExcel(Report r) async {
   cell.vAlign = xio.VAlignType.center;
   cell.borders.all.lineStyle = xio.LineStyle.thin;
 
+  // Status colours: Open = red, Closed = green
+  xio.Style statusStyle(String name, String bg, String fg) {
+    final st = wb.styles.add(name);
+    st.backColor = bg;
+    st.fontColor = fg;
+    st.bold = true;
+    st.wrapText = true;
+    st.hAlign = xio.HAlignType.center;
+    st.vAlign = xio.VAlignType.center;
+    st.borders.all.lineStyle = xio.LineStyle.thin;
+    return st;
+  }
+
+  final stOpen = statusStyle('stOpen', '#FFC7CE', '#9C0006');
+  final stClosed = statusStyle('stClosed', '#C6EFCE', '#006100');
+
   for (var c = 0; c < heads.length; c++) {
     final rg = sh.getRangeByIndex(1, c + 1);
     rg.setText(heads[c]);
@@ -106,8 +123,9 @@ Future<void> exportExcel(Report r) async {
   sh.setColumnWidthInPixels(1, 50);
   sh.setColumnWidthInPixels(2, 95);
   sh.setColumnWidthInPixels(3, 95);
-  sh.setColumnWidthInPixels(4, 120);
+  sh.setColumnWidthInPixels(4, 80);
   sh.setColumnWidthInPixels(5, 120);
+  sh.setColumnWidthInPixels(6, 120);
   for (var p = 0; p < np; p++) {
     sh.setColumnWidthInPixels(cPhoto0 + p, photoColPx);
   }
@@ -136,8 +154,11 @@ Future<void> exportExcel(Report r) async {
     sh.getRangeByIndex(row, 1).setNumber((i + 1).toDouble());
     sh.getRangeByIndex(row, 2).setText(fmtDate(it.date));
     sh.getRangeByIndex(row, 3).setText(it.trade);
-    sh.getRangeByIndex(row, 4).setText(_area(it, r));
-    sh.getRangeByIndex(row, 5).setText(it.location);
+    final stat = sh.getRangeByIndex(row, 4);
+    stat.setText(it.closed ? 'Closed' : 'Open');
+    stat.cellStyle = it.closed ? stClosed : stOpen;
+    sh.getRangeByIndex(row, 5).setText(_area(it, r));
+    sh.getRangeByIndex(row, 6).setText(it.location);
     for (var p = 0; p < it.photos.length && p < np; p++) {
       await addPic(row, cPhoto0 + p, it.photos[p]);
     }
@@ -180,6 +201,31 @@ Future<void> exportPdf(Report r) async {
         ),
       );
 
+  // coloured status badge: Open = red, Closed = green
+  pw.Widget statusRow(bool closed) => pw.Padding(
+        padding: const pw.EdgeInsets.only(bottom: 3),
+        child: pw.Row(
+          children: [
+            pw.SizedBox(width: 50, child: pw.Text('Status:', style: bold(9))),
+            pw.Container(
+              padding: const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: pw.BoxDecoration(
+                color: closed ? PdfColors.green700 : PdfColors.red700,
+                borderRadius: pw.BorderRadius.circular(3),
+              ),
+              child: pw.Text(
+                closed ? 'CLOSED' : 'OPEN',
+                style: pw.TextStyle(
+                    fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.white),
+              ),
+            ),
+          ],
+        ),
+      );
+
+  final nClosed = r.items.where((e) => e.closed).length;
+  final nOpen = r.items.length - nClosed;
+
   final body = <pw.Widget>[];
   var n = 0;
   for (final g in r.groups()) {
@@ -201,6 +247,7 @@ Future<void> exportPdf(Report r) async {
           pw.Text(it.description.isEmpty ? '(no description)' : it.description,
               style: bold(13)),
           pw.SizedBox(height: 4),
+          statusRow(it.closed),
           kv('Area:', g.key),
           kv('Date:', fmtDate(it.date)),
           if (it.location.isNotEmpty) kv('Location:', it.location),
@@ -255,9 +302,24 @@ Future<void> exportPdf(Report r) async {
     header: (ctx) => pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: [
-        pw.Text(
-          'Title: ${r.title}     Created: ${fmtDate(r.created)}     No. Items: ${r.items.length}',
-          style: bold(10),
+        pw.RichText(
+          text: pw.TextSpan(
+            style: bold(10),
+            children: [
+              pw.TextSpan(
+                  text:
+                      'Title: ${r.title}     Created: ${fmtDate(r.created)}     No. Items: ${r.items.length}     '),
+              pw.TextSpan(
+                  text: 'Open: $nOpen',
+                  style: pw.TextStyle(
+                      fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.red700)),
+              pw.TextSpan(text: '     '),
+              pw.TextSpan(
+                  text: 'Closed: $nClosed',
+                  style: pw.TextStyle(
+                      fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.green700)),
+            ],
+          ),
         ),
         if (Store.i.company.isNotEmpty)
           pw.Text(Store.i.company, style: const pw.TextStyle(fontSize: 9)),
