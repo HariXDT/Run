@@ -207,9 +207,10 @@ Future<String> applyBackup(String path, {required bool replace}) async {
         }
       }
     }
-    for (final l in (raw['quickLocations'] as List? ?? [])) {
-      if (!Store.i.quickLocations.contains(l)) Store.i.quickLocations.add(l.toString());
+    for (final l in ((raw['quickCategories'] ?? raw['quickLocations']) as List? ?? [])) {
+      if (!Store.i.quickCategories.contains(l)) Store.i.quickCategories.add(l.toString());
     }
+    Store.i.migrateQuick();
     if (Store.i.company.isEmpty) Store.i.company = p.company;
     await Store.i.save();
     return 'Done. Merged in $addedReports reports, $addedItems items, $addedQuick quick reports '

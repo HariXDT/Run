@@ -21,8 +21,8 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
   final Set<String> _sel = {};
   bool _busy = false;
   String _status = 'All'; // All | Open | Closed
-  String? _locFilter; // null = every location
-  String _sort = 'newest'; // newest | oldest | location | open
+  String? _catFilter; // null = every category
+  String _sort = 'newest'; // newest | oldest | category | tower | open
 
   QuickReport get r => widget.report;
   bool get _grid => QuickSettings.i.gridView;
@@ -33,9 +33,16 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
       case 'oldest':
         l.sort((a, b) => a.date.compareTo(b.date));
         break;
-      case 'location':
+      case 'category':
         l.sort((a, b) {
-          final c = a.location.toLowerCase().compareTo(b.location.toLowerCase());
+          final c = a.category.toLowerCase().compareTo(b.category.toLowerCase());
+          return c != 0 ? c : b.date.compareTo(a.date);
+        });
+        break;
+      case 'tower':
+        l.sort((a, b) {
+          var c = a.tower.toLowerCase().compareTo(b.tower.toLowerCase());
+          if (c == 0) c = a.area.toLowerCase().compareTo(b.area.toLowerCase());
           return c != 0 ? c : b.date.compareTo(a.date);
         });
         break;
@@ -54,8 +61,8 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
   List<QuickSnag> get _visible => _sorted(r.snags.where((s) {
         if (_status == 'Open' && s.closed) return false;
         if (_status == 'Closed' && !s.closed) return false;
-        if (_locFilter != null &&
-            s.location.trim().toLowerCase() != _locFilter!.toLowerCase()) {
+        if (_catFilter != null &&
+            s.category.trim().toLowerCase() != _catFilter!.toLowerCase()) {
           return false;
         }
         return true;
@@ -65,22 +72,22 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
   List<QuickSnag> get _targets =>
       _sel.isEmpty ? _visible : _sorted(r.snags.where((s) => _sel.contains(s.id)));
 
-  /// Locations in use, presets first. Value = number of snags.
-  Map<String, int> get _locations {
+  /// Categories in use, presets first. Value = number of snags.
+  Map<String, int> get _categories {
     final counts = <String, int>{};
     final names = <String, String>{}; // lowercase -> display
     for (final s in r.snags) {
-      final n = s.location.trim();
+      final n = s.category.trim();
       if (n.isEmpty) continue;
       names.putIfAbsent(n.toLowerCase(), () => n);
       counts[n.toLowerCase()] = (counts[n.toLowerCase()] ?? 0) + 1;
     }
     final out = <String, int>{};
-    for (final p in Store.i.quickLocations) {
+    for (final p in Store.i.quickCategories) {
       if (counts.containsKey(p.toLowerCase())) out[p] = counts[p.toLowerCase()]!;
     }
     final rest = names.keys
-        .where((k) => !Store.i.quickLocations.any((p) => p.toLowerCase() == k))
+        .where((k) => !Store.i.quickCategories.any((p) => p.toLowerCase() == k))
         .toList()
       ..sort();
     for (final k in rest) {
@@ -156,7 +163,7 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
   // ---------------- list item ----------------
   Widget _listItem(QuickSnag s) {
     final picked = _sel.contains(s.id);
-    final where = [s.tower, s.area].where((e) => e.trim().isNotEmpty).join('  •  ');
+    final where = whereLine(s);
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       color: picked ? Theme.of(context).colorScheme.primaryContainer : null,
@@ -185,18 +192,33 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
                       style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
                     ),
                     const SizedBox(height: 4),
-                    if (s.location.isNotEmpty || where.isNotEmpty)
-                      Text(
-                        [if (s.location.isNotEmpty) s.location, if (where.isNotEmpty) where]
-                            .join('  •  '),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: Theme.of(context).hintColor, fontSize: 13),
-                      ),
+                    if (where.isNotEmpty)
+                      Text(where,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
+                    if (s.location.isNotEmpty)
+                      Text(s.location,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: Theme.of(context).hintColor, fontSize: 13)),
                     const SizedBox(height: 6),
                     Row(
                       children: [
                         StatusBadge(closed: s.closed),
+                        if (s.category.isNotEmpty) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(s.category,
+                                style: const TextStyle(
+                                    fontSize: 10, fontWeight: FontWeight.bold)),
+                          ),
+                        ],
                         const SizedBox(width: 8),
                         Flexible(
                           child: Text(fmtDT(s.date),
@@ -255,7 +277,7 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
   Widget _gridItem(QuickSnag s) {
     final picked = _sel.contains(s.id);
     final scheme = Theme.of(context).colorScheme;
-    final where = [s.tower, s.area].where((e) => e.trim().isNotEmpty).join(' • ');
+    final where = whereLine(s, sep: ' • ');
     return Card(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
@@ -275,7 +297,7 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
                 children: [
                   _photo(s, cache: 500),
                   Positioned(top: 6, right: 6, child: StatusBadge(closed: s.closed)),
-                  if (s.location.isNotEmpty)
+                  if (s.category.isNotEmpty)
                     Positioned(
                       left: 6,
                       bottom: 6,
@@ -288,7 +310,7 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
                             color: Colors.black54,
                             borderRadius: BorderRadius.circular(10),
                           ),
-                          child: Text(s.location,
+                          child: Text(s.category,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(color: Colors.white, fontSize: 11)),
@@ -320,8 +342,13 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
                     style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
                   ),
                   const SizedBox(height: 2),
+                  if (where.isNotEmpty)
+                    Text(where,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500)),
                   Text(
-                    [if (where.isNotEmpty) where, fmtDate(s.date)].join('  •  '),
+                    [if (s.location.isNotEmpty) s.location, fmtDate(s.date)].join('  •  '),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(color: Theme.of(context).hintColor, fontSize: 11),
@@ -336,7 +363,7 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
   }
 
   Widget _filters() {
-    final locs = _locations;
+    final cats = _categories;
     final open = r.snags.where((e) => !e.closed).length;
     final closed = r.snags.length - open;
     return Column(
@@ -357,7 +384,7 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
             ),
           ),
         ),
-        if (locs.isNotEmpty)
+        if (cats.isNotEmpty)
           SizedBox(
             height: 48,
             child: ListView(
@@ -367,18 +394,18 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
                 Padding(
                   padding: const EdgeInsets.only(right: 6),
                   child: ChoiceChip(
-                    label: const Text('All locations'),
-                    selected: _locFilter == null,
-                    onSelected: (_) => setState(() => _locFilter = null),
+                    label: const Text('All categories'),
+                    selected: _catFilter == null,
+                    onSelected: (_) => setState(() => _catFilter = null),
                   ),
                 ),
-                for (final e in locs.entries)
+                for (final e in cats.entries)
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
                     child: ChoiceChip(
                       label: Text('${e.key} (${e.value})'),
-                      selected: _locFilter?.toLowerCase() == e.key.toLowerCase(),
-                      onSelected: (v) => setState(() => _locFilter = v ? e.key : null),
+                      selected: _catFilter?.toLowerCase() == e.key.toLowerCase(),
+                      onSelected: (v) => setState(() => _catFilter = v ? e.key : null),
                     ),
                   ),
               ],
@@ -418,7 +445,8 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
                   itemBuilder: (_) => const [
                     PopupMenuItem(value: 'newest', child: Text('Newest first')),
                     PopupMenuItem(value: 'oldest', child: Text('Oldest first')),
-                    PopupMenuItem(value: 'location', child: Text('By location')),
+                    PopupMenuItem(value: 'category', child: Text('By category')),
+                    PopupMenuItem(value: 'tower', child: Text('By tower and floor')),
                     PopupMenuItem(value: 'open', child: Text('Open first')),
                   ],
                 ),

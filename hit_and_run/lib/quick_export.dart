@@ -27,8 +27,10 @@ String quickTemplate(QuickSnag s, {bool bold = false}) {
   if (s.description.trim().isNotEmpty) {
     sb.writeln('${b('Description:')} ${s.description.trim()}');
   }
-  if (s.tower.trim().isNotEmpty) sb.writeln('${b('Tower:')} ${s.tower.trim()}');
-  if (s.area.trim().isNotEmpty) sb.writeln('${b('Area:')} ${s.area.trim()}');
+  if (s.category.trim().isNotEmpty) sb.writeln('${b('Category:')} ${s.category.trim()}');
+  // building and floor first (e.g. "Tower A  •  7th Floor"), the exact spot under it
+  final where = whereLine(s);
+  if (where.isNotEmpty) sb.writeln(b(where));
   if (s.location.trim().isNotEmpty) sb.writeln('${b('Location:')} ${s.location.trim()}');
   sb.writeln('${b('Status:')} ${s.closed ? 'Closed' : 'Open'}');
   sb.writeln('${b('Date:')} ${fmtDT(s.date)}');
@@ -53,12 +55,13 @@ Future<File?> _stamped(QuickSnag s, Directory outDir) async {
   final w = img.width.toDouble();
   final h = img.height.toDouble();
 
-  final head = [s.tower.trim(), s.area.trim()].where((e) => e.isNotEmpty).join('  |  ');
+  final head = whereLine(s, sep: '  |  ');
   final lines = <String>[
     if (head.isNotEmpty) head,
     if (s.location.trim().isNotEmpty) 'Location: ${s.location.trim()}',
     if (s.description.trim().isNotEmpty) s.description.trim(),
-    '${s.closed ? 'Closed' : 'Open'}  |  ${fmtDT(s.date)}',
+    [if (s.category.trim().isNotEmpty) s.category.trim(), s.closed ? 'Closed' : 'Open', fmtDT(s.date)]
+        .join('  |  '),
   ];
 
   final fs = w / 32;
@@ -146,6 +149,18 @@ Future<File> _card(QuickSnag s, Directory outDir) async {
   )..layout();
   final badgeW = badge.width + 36;
   final badgeH = badge.height + 16;
+  final catText = s.category.trim();
+  final cat = catText.isEmpty
+      ? null
+      : (TextPainter(
+          text: TextSpan(
+            text: catText,
+            style: const TextStyle(color: black, fontSize: 28, fontWeight: FontWeight.bold),
+          ),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+          ellipsis: '...',
+        )..layout(maxWidth: innerW - badgeW - 14 - 36));
 
   final desc = paint(
     TextSpan(
@@ -155,8 +170,14 @@ Future<File> _card(QuickSnag s, Directory outDir) async {
     lines: 8,
   );
   final details = <TextPainter>[
-    if (s.tower.trim().isNotEmpty) paint(kv('Tower:', s.tower.trim()), lines: 2),
-    if (s.area.trim().isNotEmpty) paint(kv('Area:', s.area.trim()), lines: 2),
+    if (whereLine(s).isNotEmpty)
+      paint(
+        TextSpan(
+          text: whereLine(s),
+          style: const TextStyle(color: black, fontSize: 36, fontWeight: FontWeight.bold),
+        ),
+        lines: 2,
+      ),
     if (s.location.trim().isNotEmpty) paint(kv('Location:', s.location.trim()), lines: 3),
     paint(kv('Date:', fmtDT(s.date)), lines: 2),
   ];
@@ -202,6 +223,15 @@ Future<File> _card(QuickSnag s, Directory outDir) async {
     Paint()..color = s.closed ? const Color(0xFF2E7D32) : const Color(0xFFC62828),
   );
   badge.paint(c, Offset(m + 18, y + 8));
+  if (cat != null) {
+    final cx = m + badgeW + 14;
+    c.drawRRect(
+      RRect.fromRectAndRadius(
+          Rect.fromLTWH(cx, y, cat.width + 36, badgeH), const Radius.circular(8)),
+      Paint()..color = const Color(0xFFE0E0E0),
+    );
+    cat.paint(c, Offset(cx + 18, y + (badgeH - cat.height) / 2));
+  }
   y += badgeH + 16;
   desc.paint(c, Offset(m, y));
   y += desc.height + 16;
@@ -256,7 +286,17 @@ Future<void> _shareFile(QuickReport r, String ext, List<int> data) async {
 
 /// Excel: Sr No | Date | Tower | Area | Location | Photo | Description
 Future<void> exportQuickExcel(QuickReport r, List<QuickSnag> snags) async {
-  final heads = ['Sr No', 'Date', 'Status', 'Tower', 'Area', 'Location', 'Photo', 'Description'];
+  final heads = [
+    'Sr No',
+    'Date',
+    'Status',
+    'Category',
+    'Tower',
+    'Area / Floor',
+    'Location',
+    'Photo',
+    'Description',
+  ];
   final wb = xio.Workbook();
   final sh = wb.worksheets[0];
   sh.name = 'Quick Snags';
@@ -300,11 +340,12 @@ Future<void> exportQuickExcel(QuickReport r, List<QuickSnag> snags) async {
   sh.setColumnWidthInPixels(1, 50);
   sh.setColumnWidthInPixels(2, 125);
   sh.setColumnWidthInPixels(3, 80);
-  sh.setColumnWidthInPixels(4, 80);
-  sh.setColumnWidthInPixels(5, 110);
-  sh.setColumnWidthInPixels(6, 140);
-  sh.setColumnWidthInPixels(7, 165);
-  sh.setColumnWidthInPixels(8, 300);
+  sh.setColumnWidthInPixels(4, 110);
+  sh.setColumnWidthInPixels(5, 90);
+  sh.setColumnWidthInPixels(6, 110);
+  sh.setColumnWidthInPixels(7, 140);
+  sh.setColumnWidthInPixels(8, 165);
+  sh.setColumnWidthInPixels(9, 300);
 
   for (var i = 0; i < snags.length; i++) {
     final s = snags[i];
@@ -316,15 +357,16 @@ Future<void> exportQuickExcel(QuickReport r, List<QuickSnag> snags) async {
     final stat = sh.getRangeByIndex(row, 3);
     stat.setText(s.closed ? 'Closed' : 'Open');
     stat.cellStyle = s.closed ? stClosed : stOpen;
-    sh.getRangeByIndex(row, 4).setText(s.tower);
-    sh.getRangeByIndex(row, 5).setText(s.area);
-    sh.getRangeByIndex(row, 6).setText(s.location);
-    sh.getRangeByIndex(row, 8).setText(s.description);
+    sh.getRangeByIndex(row, 4).setText(s.category);
+    sh.getRangeByIndex(row, 5).setText(towerLabel(s.tower));
+    sh.getRangeByIndex(row, 6).setText(s.area);
+    sh.getRangeByIndex(row, 7).setText(s.location);
+    sh.getRangeByIndex(row, 9).setText(s.description);
     final b = await _bytes(s.photo);
     if (b != null) {
       final im = await decodeImageFromList(b);
       final k = math.min(boxW / im.width, boxH / im.height);
-      final pic = sh.pictures.addStream(row, 7, b);
+      final pic = sh.pictures.addStream(row, 8, b);
       pic.width = math.max(1, (im.width * k).round());
       pic.height = math.max(1, (im.height * k).round());
       im.dispose();
@@ -407,8 +449,12 @@ Future<void> exportQuickPdf(QuickReport r, List<QuickSnag> snags) async {
                     style: bold(13)),
                 pw.SizedBox(height: 4),
                 statusRow(s.closed),
-                if (s.tower.isNotEmpty) kv('Tower:', s.tower),
-                if (s.area.isNotEmpty) kv('Area:', s.area),
+                if (s.category.isNotEmpty) kv('Category:', s.category),
+                if (whereLine(s).isNotEmpty)
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.only(bottom: 2, top: 2),
+                    child: pw.Text(whereLine(s), style: bold(10)),
+                  ),
                 if (s.location.isNotEmpty) kv('Location:', s.location),
                 kv('Date:', fmtDT(s.date)),
               ],

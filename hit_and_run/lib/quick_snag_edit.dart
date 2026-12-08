@@ -23,6 +23,7 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
   late final TextEditingController _tower;
   late final TextEditingController _area;
   late final TextEditingController _loc;
+  String _category = '';
   late final TextEditingController _desc;
   String? _photo;
   bool _closed = false;
@@ -41,6 +42,7 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
     _tower = TextEditingController(text: _snag?.tower ?? QuickSettings.i.lastTower);
     _area = TextEditingController(text: _snag?.area ?? QuickSettings.i.lastArea);
     _loc = TextEditingController(text: _snag?.location ?? '');
+    _category = _snag?.category ?? '';
     _desc = TextEditingController(text: _snag?.description ?? '');
     _photo = _snag?.photo;
     _closed = _snag?.closed ?? false;
@@ -72,7 +74,10 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
 
   bool get _hasContent =>
-      _photo != null || _desc.text.trim().isNotEmpty || _loc.text.trim().isNotEmpty;
+      _photo != null ||
+      _desc.text.trim().isNotEmpty ||
+      _loc.text.trim().isNotEmpty ||
+      _category.isNotEmpty;
 
   /// Copies the form into the snag (creating it the first time there is content).
   bool _applyToModel() {
@@ -82,6 +87,7 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
       widget.report.snags.insert(0, _snag!);
     }
     _snag!
+      ..category = _category
       ..tower = _tower.text.trim()
       ..area = _area.text.trim()
       ..location = _loc.text.trim()
@@ -146,6 +152,7 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
       _snag = null;
       _photo = null;
       _closed = false;
+      _category = '';
       _dirty = false;
       _loc.clear();
       _desc.clear();
@@ -170,14 +177,14 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
   }
 
   Future<void> _addPreset() async {
-    final v = await askText(context, 'New location preset', hint: 'e.g. Parking');
+    final v = await askText(context, 'New category', hint: 'e.g. Parking');
     if (v == null || v.isEmpty) return;
-    if (!Store.i.quickLocations.contains(v)) {
-      Store.i.quickLocations.add(v);
+    if (!Store.i.quickCategories.contains(v)) {
+      Store.i.quickCategories.add(v);
       await Store.i.save();
     }
     if (!mounted) return;
-    setState(() => _loc.text = v);
+    setState(() => _category = v);
     _changed();
   }
 
@@ -242,26 +249,25 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
     );
   }
 
-  Widget _locationChips() {
-    final cur = _loc.text.trim().toLowerCase();
+  Widget _categoryChips() {
     return Wrap(
       spacing: 8,
       runSpacing: 4,
       children: [
-        for (final p in Store.i.quickLocations)
+        for (final p in Store.i.quickCategories)
           GestureDetector(
             onLongPress: () async {
-              if (await confirm(context, 'Remove "$p" from the presets?')) {
-                Store.i.quickLocations.remove(p);
+              if (await confirm(context, 'Remove "$p" from the categories?')) {
+                Store.i.quickCategories.remove(p);
                 await Store.i.save();
                 if (mounted) setState(() {});
               }
             },
             child: ChoiceChip(
               label: Text(p),
-              selected: cur == p.toLowerCase(),
+              selected: _category.toLowerCase() == p.toLowerCase(),
               onSelected: (v) {
-                setState(() => _loc.text = v ? p : '');
+                setState(() => _category = v ? p : '');
                 _changed();
               },
             ),
@@ -317,20 +323,14 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
                 hintText: 'Describe the issue',
                 border: OutlineInputBorder()),
           ),
-          _section('LOCATION'),
-          _locationChips(),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _loc,
-            textCapitalization: TextCapitalization.sentences,
-            onChanged: (_) => _changed(),
-            decoration: const InputDecoration(
-                labelText: 'Location',
-                hintText: 'Pick a preset above or type',
-                helperText: 'Long-press a preset to remove it',
-                border: OutlineInputBorder()),
+          _section('CATEGORY'),
+          _categoryChips(),
+          const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Text('Long-press a category to remove it',
+                style: TextStyle(fontSize: 12, color: Colors.grey)),
           ),
-          _section('WHERE IN THE BUILDING?'),
+          _section('WHERE? (BUILDING AND FLOOR)'),
           Row(
             children: [
               Expanded(
@@ -338,8 +338,8 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
                   controller: _tower,
                   textCapitalization: TextCapitalization.words,
                   onChanged: (_) => _changed(),
-                  decoration:
-                      const InputDecoration(labelText: 'Tower', border: OutlineInputBorder()),
+                  decoration: const InputDecoration(
+                      labelText: 'Tower', hintText: 'e.g. A', border: OutlineInputBorder()),
                 ),
               ),
               const SizedBox(width: 12),
@@ -349,7 +349,9 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
                   textCapitalization: TextCapitalization.words,
                   onChanged: (_) => _changed(),
                   decoration: const InputDecoration(
-                      labelText: 'Area / Floor', border: OutlineInputBorder()),
+                      labelText: 'Floor / Area',
+                      hintText: 'e.g. 7th Floor',
+                      border: OutlineInputBorder()),
                 ),
               ),
             ],
@@ -362,7 +364,7 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
                 children: [
                   for (final t in towers)
                     ActionChip(
-                      label: Text(t),
+                      label: Text(towerLabel(t)),
                       onPressed: () {
                         setState(() => _tower.text = t);
                         _changed();
@@ -371,6 +373,18 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
                 ],
               ),
             ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _loc,
+            textCapitalization: TextCapitalization.sentences,
+            onChanged: (_) => _changed(),
+            decoration: const InputDecoration(
+                labelText: 'Location (exact spot)',
+                hintText: 'e.g. Flat 704 bathroom, near lift',
+                helperText: 'Shown below the tower and floor',
+                prefixIcon: Icon(Icons.place_outlined),
+                border: OutlineInputBorder()),
+          ),
           _section('STATUS'),
           SizedBox(
             width: double.infinity,

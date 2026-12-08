@@ -152,9 +152,10 @@ class Folder {
 class QuickSnag {
   String id;
   DateTime date;
-  String tower;
-  String area;
-  String location;
+  String category; // type of snag, e.g. NTA / House Keeping / Lobby
+  String tower; // building, e.g. A or Tower A
+  String area; // floor / area inside the tower
+  String location; // the exact spot, e.g. Flat 704 bathroom
   String description;
   String? photo; // file name inside the photos folder
   bool closed; // false = Open, true = Closed
@@ -162,6 +163,7 @@ class QuickSnag {
   QuickSnag({
     required this.id,
     required this.date,
+    this.category = '',
     this.tower = '',
     this.area = '',
     this.location = '',
@@ -173,6 +175,7 @@ class QuickSnag {
   Map<String, dynamic> toJson() => {
         'id': id,
         'date': date.toIso8601String(),
+        'category': category,
         'tower': tower,
         'area': area,
         'location': location,
@@ -184,6 +187,7 @@ class QuickSnag {
   factory QuickSnag.fromJson(Map<String, dynamic> j) => QuickSnag(
         id: j['id'],
         date: DateTime.parse(j['date']),
+        category: j['category'] ?? '',
         tower: j['tower'] ?? '',
         area: j['area'] ?? '',
         location: j['location'] ?? '',
@@ -223,3 +227,16 @@ class QuickReport {
             .toList(),
       );
 }
+
+/// "A" -> "Tower A". Already-complete names ("Tower B", "Block C") stay as typed.
+String towerLabel(String t) {
+  t = t.trim();
+  if (t.isEmpty) return '';
+  final l = t.toLowerCase();
+  if (l.contains('tower') || l.contains('block') || l.contains('wing')) return t;
+  return 'Tower $t';
+}
+
+/// "Tower A  •  7th Floor" - the building and floor, shown above the exact location.
+String whereLine(QuickSnag s, {String sep = '  •  '}) =>
+    [towerLabel(s.tower), s.area.trim()].where((e) => e.isNotEmpty).join(sep);

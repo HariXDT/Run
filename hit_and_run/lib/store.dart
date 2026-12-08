@@ -17,8 +17,8 @@ class Store extends ChangeNotifier {
   bool external = false; // true = data lives in /storage/emulated/0/HitAndRun
   List<Folder> folders = [];
   List<QuickReport> quickReports = [];
-  // one-tap location presets for Quick snag (editable, saved with the data)
-  List<String> quickLocations = ['NTA', 'House Keeping', 'Lobby'];
+  // one-tap category presets for Quick snag (editable, saved with the data)
+  List<String> quickCategories = ['NTA', 'House Keeping', 'Lobby'];
   String company = '';
   int _n = 0;
   final ImagePicker _picker = ImagePicker();
@@ -104,18 +104,37 @@ class Store extends ChangeNotifier {
     await reload();
   }
 
+  /// Older quick snags kept NTA / House Keeping / Lobby in the Location field.
+  /// Move those into Category so the location can be the exact spot.
+  void migrateQuick() {
+    for (final q in quickReports) {
+      for (final sn in q.snags) {
+        if (sn.category.isEmpty && sn.location.trim().isNotEmpty) {
+          final hit = quickCategories
+              .where((c) => c.toLowerCase() == sn.location.trim().toLowerCase())
+              .firstOrNull;
+          if (hit != null) {
+            sn.category = hit;
+            sn.location = '';
+          }
+        }
+      }
+    }
+  }
+
   Future<void> _load() async {
     final f = File('${dir.path}/data.json');
     if (await f.exists()) {
       try {
         final j = jsonDecode(await f.readAsString());
         company = j['company'] ?? '';
-        if (j['quickLocations'] is List) {
-          quickLocations = List<String>.from(j['quickLocations']);
-        }
+        // (older versions called the same list "quickLocations")
+        final cats = j['quickCategories'] ?? j['quickLocations'];
+        if (cats is List) quickCategories = List<String>.from(cats);
         quickReports = (j['quick'] as List? ?? [])
             .map((e) => QuickReport.fromJson(Map<String, dynamic>.from(e)))
             .toList();
+        migrateQuick();
         if (j['folders'] != null) {
           folders = (j['folders'] as List)
               .map((e) => Folder.fromJson(Map<String, dynamic>.from(e)))
@@ -151,7 +170,7 @@ class Store extends ChangeNotifier {
       'company': company,
       'folders': folders.map((e) => e.toJson()).toList(),
       'quick': quickReports.map((e) => e.toJson()).toList(),
-      'quickLocations': quickLocations,
+      'quickCategories': quickCategories,
     }), flush: true);
     await tmp.rename('${dir.path}/data.json');
     notifyListeners();
