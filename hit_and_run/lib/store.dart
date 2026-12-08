@@ -19,6 +19,8 @@ class Store extends ChangeNotifier {
   List<QuickReport> quickReports = [];
   // one-tap category presets for Quick snag (editable, saved with the data)
   List<String> quickCategories = ['NTA', 'House Keeping', 'Lobby'];
+  // one-tap tower presets, added and removed by you (empty until you add some)
+  List<String> quickTowers = [];
   String company = '';
   int _n = 0;
   final ImagePicker _picker = ImagePicker();
@@ -131,6 +133,7 @@ class Store extends ChangeNotifier {
         // (older versions called the same list "quickLocations")
         final cats = j['quickCategories'] ?? j['quickLocations'];
         if (cats is List) quickCategories = List<String>.from(cats);
+        if (j['quickTowers'] is List) quickTowers = List<String>.from(j['quickTowers']);
         quickReports = (j['quick'] as List? ?? [])
             .map((e) => QuickReport.fromJson(Map<String, dynamic>.from(e)))
             .toList();
@@ -171,6 +174,7 @@ class Store extends ChangeNotifier {
       'folders': folders.map((e) => e.toJson()).toList(),
       'quick': quickReports.map((e) => e.toJson()).toList(),
       'quickCategories': quickCategories,
+      'quickTowers': quickTowers,
     }), flush: true);
     await tmp.rename('${dir.path}/data.json');
     notifyListeners();

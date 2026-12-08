@@ -210,6 +210,9 @@ Future<String> applyBackup(String path, {required bool replace}) async {
     for (final l in ((raw['quickCategories'] ?? raw['quickLocations']) as List? ?? [])) {
       if (!Store.i.quickCategories.contains(l)) Store.i.quickCategories.add(l.toString());
     }
+    for (final t in (raw['quickTowers'] as List? ?? [])) {
+      if (!Store.i.quickTowers.contains(t)) Store.i.quickTowers.add(t.toString());
+    }
     Store.i.migrateQuick();
     if (Store.i.company.isEmpty) Store.i.company = p.company;
     await Store.i.save();

@@ -176,18 +176,6 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
     if (mounted) Navigator.pop(context);
   }
 
-  Future<void> _addPreset() async {
-    final v = await askText(context, 'New category', hint: 'e.g. Parking');
-    if (v == null || v.isEmpty) return;
-    if (!Store.i.quickCategories.contains(v)) {
-      Store.i.quickCategories.add(v);
-      await Store.i.save();
-    }
-    if (!mounted) return;
-    setState(() => _category = v);
-    _changed();
-  }
-
   Widget _section(String t) => Padding(
         padding: const EdgeInsets.only(top: 18, bottom: 8),
         child: Text(t,
@@ -249,25 +237,35 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
     );
   }
 
-  Widget _categoryChips() {
+  /// One-tap chips you manage yourself: tap to pick, "Add" to save a new one,
+  /// long-press to remove. Used for both Category and Tower.
+  Widget _presetChips({
+    required List<String> items,
+    required String Function(String) label,
+    required bool Function(String) isSelected,
+    required void Function(String? value) onPick,
+    required String addTitle,
+    required String addHint,
+    required String removeTitle,
+  }) {
     return Wrap(
       spacing: 8,
       runSpacing: 4,
       children: [
-        for (final p in Store.i.quickCategories)
+        for (final p in items)
           GestureDetector(
             onLongPress: () async {
-              if (await confirm(context, 'Remove "$p" from the categories?')) {
-                Store.i.quickCategories.remove(p);
+              if (await confirm(context, removeTitle.replaceAll('{}', label(p)))) {
+                items.remove(p);
                 await Store.i.save();
                 if (mounted) setState(() {});
               }
             },
             child: ChoiceChip(
-              label: Text(p),
-              selected: _category.toLowerCase() == p.toLowerCase(),
+              label: Text(label(p)),
+              selected: isSelected(p),
               onSelected: (v) {
-                setState(() => _category = v ? p : '');
+                setState(() => onPick(v ? p : null));
                 _changed();
               },
             ),
@@ -275,15 +273,44 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
         ActionChip(
           avatar: const Icon(Icons.add, size: 18),
           label: const Text('Add'),
-          onPressed: _addPreset,
+          onPressed: () async {
+            final v = await askText(context, addTitle, hint: addHint);
+            if (v == null || v.isEmpty) return;
+            if (!items.any((e) => e.toLowerCase() == v.toLowerCase())) {
+              items.add(v);
+              await Store.i.save();
+            }
+            if (!mounted) return;
+            setState(() => onPick(v));
+            _changed();
+          },
         ),
       ],
     );
   }
 
+  Widget _categoryChips() => _presetChips(
+        items: Store.i.quickCategories,
+        label: (p) => p,
+        isSelected: (p) => _category.toLowerCase() == p.toLowerCase(),
+        onPick: (v) => _category = v ?? '',
+        addTitle: 'New category',
+        addHint: 'e.g. Parking',
+        removeTitle: 'Remove "{}" from the categories?',
+      );
+
+  Widget _towerChips() => _presetChips(
+        items: Store.i.quickTowers,
+        label: towerLabel,
+        isSelected: (p) => _tower.text.trim().toLowerCase() == p.toLowerCase(),
+        onPick: (v) => _tower.text = v ?? '',
+        addTitle: 'New tower',
+        addHint: 'e.g. A  (shown as Tower A)',
+        removeTitle: 'Remove "{}" from the towers?',
+      );
+
   @override
   Widget build(BuildContext context) {
-    final towers = QuickSettings.i.towers;
     return Scaffold(
       appBar: AppBar(
         title: Column(
@@ -356,23 +383,13 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
               ),
             ],
           ),
-          if (towers.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Wrap(
-                spacing: 6,
-                children: [
-                  for (final t in towers)
-                    ActionChip(
-                      label: Text(towerLabel(t)),
-                      onPressed: () {
-                        setState(() => _tower.text = t);
-                        _changed();
-                      },
-                    ),
-                ],
-              ),
-            ),
+          const SizedBox(height: 10),
+          _towerChips(),
+          const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Text('Add your towers once, long-press one to remove it',
+                style: TextStyle(fontSize: 12, color: Colors.grey)),
+          ),
           const SizedBox(height: 12),
           TextField(
             controller: _loc,
