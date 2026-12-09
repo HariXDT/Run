@@ -1,13 +1,30 @@
 import 'package:flutter/material.dart';
 import 'models.dart';
 import 'store.dart';
-import 'report_screen.dart';
+import 'widgets.dart';
+import 'folder_screen.dart';
+import 'app_drawer.dart';
+import 'quick_settings.dart';
+import 'quick_snag.dart';
+import 'permission_gate.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Store.i.init();
+  await QuickSettings.i.load();
   runApp(const HitAndRunApp());
+  // tell the person once if the data file had to be repaired
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    final note = Store.i.loadNote;
+    if (note != null) {
+      messengerKey.currentState?.showSnackBar(
+          SnackBar(content: Text(note), duration: const Duration(seconds: 10)));
+      Store.i.loadNote = null;
+    }
+  });
 }
+
+final GlobalKey<ScaffoldMessengerState> messengerKey = GlobalKey<ScaffoldMessengerState>();
 
 class HitAndRunApp extends StatelessWidget {
   const HitAndRunApp({super.key});
@@ -21,44 +38,59 @@ class HitAndRunApp extends StatelessWidget {
         colorSchemeSeed: const Color(0xFFD84315),
         useMaterial3: true,
       ),
-      home: const HomeScreen(),
+      scaffoldMessengerKey: messengerKey,
+      home: Store.i.blockedByPermission ? const PermissionGate() : const HomeScreen(),
     );
   }
 }
 
+/// Home: list of folders. Each folder holds reports.
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
-
-  Future<String?> _ask(BuildContext context, String title, String initial) {
-    final c = TextEditingController(text: initial);
-    return showDialog<String>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: Text(title),
-        content: TextField(controller: c, autofocus: true),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, c.text.trim()), child: const Text('OK')),
-        ],
-      ),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: Store.i,
       builder: (context, _) {
-        final reports = Store.i.reports;
+        final folders = Store.i.folders;
         return Scaffold(
+          drawer: const AppDrawer(),
           appBar: AppBar(
-            title: const Text('Hit and Run'),
+            title: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Image.asset('assets/logo.png', height: 32),
+                const SizedBox(width: 10),
+                const Text('Hit and Run'),
+              ],
+            ),
             actions: [
+              IconButton(
+                tooltip: 'Quick snag (technician)',
+                icon: const Icon(Icons.bolt),
+                onPressed: () => Navigator.push(context,
+                    MaterialPageRoute(builder: (_) => const QuickSnagScreen())),
+              ),
+              if (!Store.i.external)
+                IconButton(
+                  tooltip: 'Data is NOT safe from uninstall - tap to enable storage',
+                  icon: const Icon(Icons.warning_amber, color: Colors.orange),
+                  onPressed: () async {
+                    final ok = await Store.i.enablePublicStorage();
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                          content: Text(ok
+                              ? 'Saving to HitAndRun folder on your phone'
+                              : 'Permission not granted - still in app storage')));
+                    }
+                  },
+                ),
               IconButton(
                 tooltip: 'Company name (shown in PDF)',
                 icon: const Icon(Icons.business),
                 onPressed: () async {
-                  final v = await _ask(context, 'Company name', Store.i.company);
+                  final v = await askText(context, 'Company name', initial: Store.i.company);
                   if (v != null) {
                     Store.i.company = v;
                     await Store.i.save();
@@ -67,52 +99,64 @@ class HomeScreen extends StatelessWidget {
               ),
             ],
           ),
-          body: reports.isEmpty
-              ? const Center(child: Text('No reports yet.\nTap + to start one.', textAlign: TextAlign.center))
+          body: folders.isEmpty
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Image.asset('assets/logo.png', height: 120),
+                      const SizedBox(height: 12),
+                      const Text('No folders yet.\nTap "New folder" to start.',
+                          textAlign: TextAlign.center),
+                    ],
+                  ),
+                )
               : ListView.builder(
-                  itemCount: reports.length,
+                  itemCount: folders.length,
                   itemBuilder: (_, i) {
-                    final r = reports[i];
-                    final closed = r.items.where((e) => e.closed).length;
+                    final f = folders[i];
+                    final snags = f.reports.fold<int>(0, (a, r) => a + r.items.length);
                     return ListTile(
-                      leading: const Icon(Icons.folder_open),
-                      title: Text(r.title),
-                      subtitle: Text('${fmtDate(r.created)}  •  ${r.items.length} snags, $closed closed'),
-                      trailing: IconButton(
-                        icon: const Icon(Icons.delete_outline),
-                        onPressed: () async {
-                          final ok = await showDialog<bool>(
-                            context: context,
-                            builder: (_) => AlertDialog(
-                              title: const Text('Delete report?'),
-                              content: Text('"${r.title}" and all its snags will be removed.'),
-                              actions: [
-                                TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-                                FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Delete')),
-                              ],
-                            ),
-                          );
-                          if (ok == true) {
-                            Store.i.reports.remove(r);
-                            await Store.i.save();
+                      leading: const Icon(Icons.folder, size: 32),
+                      title: Text(f.name),
+                      subtitle: Text('${f.reports.length} reports  •  $snags snags'),
+                      trailing: PopupMenuButton<String>(
+                        onSelected: (v) async {
+                          if (v == 'rename') {
+                            final n = await askText(context, 'Rename folder', initial: f.name);
+                            if (n != null && n.isNotEmpty) {
+                              f.name = n;
+                              await Store.i.save();
+                            }
+                          } else if (v == 'delete') {
+                            final ok = await confirm(context, 'Delete folder "${f.name}"?',
+                                body: 'All reports and snags inside it will be removed.');
+                            if (ok) {
+                              Store.i.folders.remove(f);
+                              await Store.i.save();
+                            }
                           }
                         },
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(value: 'rename', child: Text('Rename')),
+                          PopupMenuItem(value: 'delete', child: Text('Delete')),
+                        ],
                       ),
                       onTap: () => Navigator.push(
                         context,
-                        MaterialPageRoute(builder: (_) => ReportScreen(report: r)),
+                        MaterialPageRoute(builder: (_) => FolderScreen(folder: f)),
                       ),
                     );
                   },
                 ),
           floatingActionButton: FloatingActionButton.extended(
-            icon: const Icon(Icons.add),
-            label: const Text('New report'),
+            icon: const Icon(Icons.create_new_folder),
+            label: const Text('New folder'),
             onPressed: () async {
-              final v = await _ask(context, 'Report title', '');
+              final v = await askText(context, 'Folder name', hint: 'e.g. Aria Township');
               if (v != null && v.isNotEmpty) {
-                Store.i.reports.insert(
-                    0, Report(id: Store.i.newId(), title: v, created: DateTime.now()));
+                Store.i.folders.insert(
+                    0, Folder(id: Store.i.newId(), name: v, created: DateTime.now()));
                 await Store.i.save();
               }
             },
