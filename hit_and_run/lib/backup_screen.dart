@@ -3,6 +3,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 import 'backup.dart';
+import 'quick_export.dart' show fmtDT;
 import 'store.dart';
 
 /// Export all app data to one file, and import it on another phone.
@@ -137,6 +138,72 @@ class _BackupScreenState extends State<BackupScreen> {
     }
   }
 
+  Future<void> _restoreCopy() async {
+    final copies = await Store.i.safetyCopies();
+    if (!mounted) return;
+    if (copies.isEmpty) {
+      await _message('No safety copies yet', 'Safety copies are made automatically every day you use the app.');
+      return;
+    }
+    final pick = await showDialog<File>(
+      context: context,
+      builder: (_) => SimpleDialog(
+        title: const Text('Restore which copy?'),
+        children: [
+          for (final f in copies.take(15))
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, f),
+              child: Text(
+                '${fmtDT(f.lastModifiedSync())}\n${f.uri.pathSegments.last}  (${(f.lengthSync() / 1024).toStringAsFixed(0)} KB)',
+                style: const TextStyle(fontSize: 13),
+              ),
+            ),
+        ],
+      ),
+    );
+    if (pick == null || !mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Replace current data?'),
+        content: const Text('Everything in the app will be replaced by this copy. '
+            'Your current data is kept as another safety copy first.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Restore')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() => _busy = true);
+    try {
+      await Store.i.replaceData(pick);
+      if (mounted) await _message('Restored', 'Your data was restored from that copy.');
+    } catch (e) {
+      if (mounted) await _message('Restore failed', '$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _recoverPhotos() async {
+    setState(() => _busy = true);
+    try {
+      final n = await Store.i.recoverOrphanPhotos();
+      if (!mounted) return;
+      await _message(
+          n == 0 ? 'Nothing to recover' : 'Photos recovered',
+          n == 0
+              ? 'Every photo in the HitAndRun/photos folder already belongs to a snag.'
+              : '$n photos that were not in any report were put into a new Quick snag report called "Recovered photos". Open Quick snag to sort them.');
+      await _stats();
+    } catch (e) {
+      if (mounted) await _message('Recovery failed', '$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -191,6 +258,41 @@ class _BackupScreenState extends State<BackupScreen> {
                       onPressed: _busy ? null : _import,
                       icon: const Icon(Icons.download),
                       label: const Text('Choose backup file'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Safety copies & recovery',
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 8),
+                  const Text('The app keeps automatic copies of your data in HitAndRun/AutoBackup. '
+                      'If something looks wrong, go back to one of them, or pull every saved photo '
+                      'back into a report.'),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: _busy ? null : _restoreCopy,
+                      icon: const Icon(Icons.history),
+                      label: const Text('Restore from a safety copy'),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: _busy ? null : _recoverPhotos,
+                      icon: const Icon(Icons.photo_library),
+                      label: const Text('Recover photos not in any report'),
                     ),
                   ),
                 ],

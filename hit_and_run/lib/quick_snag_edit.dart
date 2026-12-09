@@ -26,6 +26,8 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
   String _category = '';
   late final TextEditingController _desc;
   String? _photo;
+  String? _savedPhoto; // the photo stored in the snag right now
+  final Set<String> _pending = {}; // photos taken in this session, not saved yet
   bool _closed = false;
   bool _busy = false;
   bool _dirty = false;
@@ -45,6 +47,7 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
     _category = _snag?.category ?? '';
     _desc = TextEditingController(text: _snag?.description ?? '');
     _photo = _snag?.photo;
+    _savedPhoto = _snag?.photo;
     _closed = _snag?.closed ?? false;
   }
 
@@ -52,7 +55,7 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
-    if (_dirty && _applyToModel()) {
+    if (QuickSettings.i.autoSave && _dirty && _applyToModel()) {
       QuickSettings.i.remember(_tower.text, _area.text);
       unawaited(Store.i.save());
       unawaited(QuickSettings.i.save());
@@ -67,7 +70,7 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
   // save when the app goes to the background, too
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) _flush();
+    if (QuickSettings.i.autoSave && state != AppLifecycleState.resumed) _flush();
   }
 
   void _toast(String m) =>
@@ -97,11 +100,14 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
     return true;
   }
 
-  /// Something changed: save in half a second (typing), keeps the screen light.
+  /// Something changed. With Auto-save ON it is saved half a second later;
+  /// otherwise it waits for the Save button.
   void _changed() {
     _dirty = true;
-    _timer?.cancel();
-    _timer = Timer(const Duration(milliseconds: 500), _flush);
+    if (QuickSettings.i.autoSave) {
+      _timer?.cancel();
+      _timer = Timer(const Duration(milliseconds: 500), _flush);
+    }
     if (_saved) setState(() => _saved = false);
   }
 
@@ -113,6 +119,10 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
       QuickSettings.i.remember(_tower.text, _area.text);
       await Store.i.save();
       unawaited(QuickSettings.i.save());
+      // a replaced photo is removed only once the new one is saved
+      if (_savedPhoto != null && _savedPhoto != _photo) Store.i.deletePhotoFile(_savedPhoto);
+      _savedPhoto = _photo;
+      _pending.clear();
     }
     if (mounted) setState(() => _saved = true);
   }
@@ -122,9 +132,13 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
     if (names.isEmpty) return;
     final old = _photo;
     setState(() => _photo = names.first);
-    _dirty = true;
-    await _flush(); // photos are saved straight away
-    if (old != null && old != _photo) Store.i.deletePhotoFile(old);
+    _pending.add(names.first);
+    if (old != null && _pending.contains(old)) {
+      Store.i.deletePhotoFile(old); // a photo taken and replaced before saving
+      _pending.remove(old);
+    }
+    _changed();
+    if (QuickSettings.i.autoSave) await _flush();
   }
 
   Future<void> _share() async {
@@ -151,6 +165,7 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
     setState(() {
       _snag = null;
       _photo = null;
+      _savedPhoto = null;
       _closed = false;
       _category = '';
       _dirty = false;
@@ -174,6 +189,34 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
   Future<void> _done() async {
     await _flush();
     if (mounted) Navigator.pop(context);
+  }
+
+  bool get _hasUnsaved => _dirty && !QuickSettings.i.autoSave;
+
+  /// Back pressed with unsaved changes: ask instead of silently losing or saving them.
+  Future<void> _confirmLeave() async {
+    final r = await showDialog<String>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Save your changes?'),
+        content: const Text('This snag has changes that are not saved yet.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, 'stay'), child: const Text('Keep editing')),
+          TextButton(onPressed: () => Navigator.pop(context, 'discard'), child: const Text('Discard')),
+          FilledButton(onPressed: () => Navigator.pop(context, 'save'), child: const Text('Save')),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (r == 'save') {
+      await _done();
+    } else if (r == 'discard') {
+      for (final n in _pending) {
+        Store.i.deletePhotoFile(n);
+      }
+      _dirty = false;
+      Navigator.pop(context);
+    }
   }
 
   Widget _section(String t) => Padding(
@@ -311,7 +354,13 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    final auto = QuickSettings.i.autoSave;
+    return PopScope(
+      canPop: !_hasUnsaved,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _confirmLeave();
+      },
+      child: Scaffold(
       appBar: AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -319,10 +368,13 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
             Text(_isAddFlow ? 'Add snag' : 'Edit snag'),
             Row(
               children: [
-                Icon(_saved ? Icons.cloud_done_outlined : Icons.sync,
+                Icon(_saved ? Icons.check_circle_outline : Icons.edit_note,
                     size: 13, color: _saved ? Colors.green : Colors.orange),
                 const SizedBox(width: 4),
-                Text(_saved ? 'Saved automatically' : 'Saving...',
+                Text(
+                    _saved
+                        ? (auto ? 'Saved automatically' : 'All changes saved')
+                        : (auto ? 'Saving...' : 'Unsaved changes'),
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.normal)),
               ],
             ),
@@ -331,7 +383,7 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
         actions: [
           if (_snag != null)
             IconButton(tooltip: 'Delete', icon: const Icon(Icons.delete_outline), onPressed: _delete),
-          IconButton(tooltip: 'Done', icon: const Icon(Icons.check), onPressed: _done),
+          IconButton(tooltip: 'Save', icon: const Icon(Icons.check), onPressed: _done),
         ],
       ),
       body: ListView(
@@ -429,6 +481,14 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
             children: [
               Expanded(
                 child: FilledButton.icon(
+                  onPressed: _busy ? null : _done,
+                  icon: const Icon(Icons.save),
+                  label: const Text('Save'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
                   onPressed: _busy ? null : _share,
                   icon: _busy
                       ? const SizedBox(
@@ -438,12 +498,12 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
                 ),
               ),
               if (_isAddFlow) ...[
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 Expanded(
                   child: OutlinedButton.icon(
                     onPressed: _busy ? null : _next,
                     icon: const Icon(Icons.add_a_photo),
-                    label: const Text('Next snag'),
+                    label: const Text('Next'),
                   ),
                 ),
               ],
@@ -451,6 +511,7 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
           ),
         ),
       ),
+    ),
     );
   }
 }

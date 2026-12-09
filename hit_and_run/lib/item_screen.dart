@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'models.dart';
+import 'quick_settings.dart';
 import 'store.dart';
 import 'annotate_screen.dart';
 import 'widgets.dart';
@@ -23,6 +24,7 @@ class _ItemScreenState extends State<ItemScreen> with WidgetsBindingObserver {
   Timer? _timer;
   bool _dirty = false;
   bool _saved = true;
+  final Set<String> _pending = {}; // photos added in this session, not saved yet
 
   @override
   void initState() {
@@ -40,7 +42,7 @@ class _ItemScreenState extends State<ItemScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     // leaving the screen: save anything not saved yet
-    if (_dirty && _apply()) unawaited(Store.i.save());
+    if (QuickSettings.i.autoSave && _dirty && _apply()) unawaited(Store.i.save());
     desc.dispose();
     remark.dispose();
     loc.dispose();
@@ -49,7 +51,7 @@ class _ItemScreenState extends State<ItemScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) _flush();
+    if (QuickSettings.i.autoSave && state != AppLifecycleState.resumed) _flush();
   }
 
   bool get _hasContent =>
@@ -78,16 +80,22 @@ class _ItemScreenState extends State<ItemScreen> with WidgetsBindingObserver {
   /// Typing: save half a second after the last key.
   void _touch() {
     _dirty = true;
-    _timer?.cancel();
-    _timer = Timer(const Duration(milliseconds: 500), _flush);
+    if (QuickSettings.i.autoSave) {
+      _timer?.cancel();
+      _timer = Timer(const Duration(milliseconds: 500), _flush);
+    }
     if (_saved) setState(() => _saved = false);
   }
 
   /// Taps, photos, dates: save straight away.
   Future<void> _touchNow() async {
     _dirty = true;
-    if (mounted) setState(() {});
-    await _flush();
+    if (QuickSettings.i.autoSave) {
+      if (mounted) setState(() {});
+      await _flush();
+    } else if (mounted) {
+      setState(() => _saved = false);
+    }
   }
 
   Future<void> _flush() async {
@@ -95,6 +103,7 @@ class _ItemScreenState extends State<ItemScreen> with WidgetsBindingObserver {
     if (!_dirty) return;
     _dirty = false;
     if (_apply()) await Store.i.save();
+    _pending.clear();
     if (mounted) setState(() => _saved = true);
   }
 
@@ -115,6 +124,7 @@ class _ItemScreenState extends State<ItemScreen> with WidgetsBindingObserver {
     final n = await Store.i.pickPhotos(camera: camera, multi: true);
     if (n.isNotEmpty) {
       setState(() => it.photos.addAll(n));
+      _pending.addAll(n);
       await _touchNow();
     }
   }
@@ -126,6 +136,7 @@ class _ItemScreenState extends State<ItemScreen> with WidgetsBindingObserver {
         it.desnagPhoto = n.first;
         it.desnagDate ??= DateTime.now();
       });
+      _pending.add(n.first);
       await _touchNow();
     }
   }
@@ -180,6 +191,35 @@ class _ItemScreenState extends State<ItemScreen> with WidgetsBindingObserver {
     if (mounted) Navigator.pop(context);
   }
 
+  bool get _hasUnsaved => _dirty && !QuickSettings.i.autoSave;
+
+  /// Back pressed with unsaved changes: ask instead of silently losing or saving them.
+  Future<void> _confirmLeave() async {
+    final r = await showDialog<String>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Save your changes?'),
+        content: const Text('This snag has changes that are not saved yet.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, 'stay'), child: const Text('Keep editing')),
+          TextButton(onPressed: () => Navigator.pop(context, 'discard'), child: const Text('Discard')),
+          FilledButton(onPressed: () => Navigator.pop(context, 'save'), child: const Text('Save')),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (r == 'save') {
+      await _done();
+    } else if (r == 'discard') {
+      for (final n in _pending) {
+        Store.i.deletePhotoFile(n);
+      }
+      _timer?.cancel();
+      _dirty = false;
+      Navigator.pop(context);
+    }
+  }
+
   Future<void> _newFolder() async {
     final c = TextEditingController();
     final name = await showDialog<String>(
@@ -225,7 +265,13 @@ class _ItemScreenState extends State<ItemScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    final auto = QuickSettings.i.autoSave;
+    return PopScope(
+      canPop: !_hasUnsaved,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _confirmLeave();
+      },
+      child: Scaffold(
       appBar: AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -233,10 +279,13 @@ class _ItemScreenState extends State<ItemScreen> with WidgetsBindingObserver {
             Text(widget.item == null ? 'New snag' : 'Edit snag'),
             Row(
               children: [
-                Icon(_saved ? Icons.cloud_done_outlined : Icons.sync,
+                Icon(_saved ? Icons.check_circle_outline : Icons.edit_note,
                     size: 13, color: _saved ? Colors.green : Colors.orange),
                 const SizedBox(width: 4),
-                Text(_saved ? 'Saved automatically' : 'Saving...',
+                Text(
+                    _saved
+                        ? (auto ? 'Saved automatically' : 'All changes saved')
+                        : (auto ? 'Saving...' : 'Unsaved changes'),
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.normal)),
               ],
             ),
@@ -245,7 +294,7 @@ class _ItemScreenState extends State<ItemScreen> with WidgetsBindingObserver {
         actions: [
           if (widget.item != null || widget.report.items.any((e) => e.id == it.id))
             IconButton(icon: const Icon(Icons.delete_outline), onPressed: _delete),
-          IconButton(tooltip: 'Done', icon: const Icon(Icons.check), onPressed: _done),
+          IconButton(tooltip: 'Save', icon: const Icon(Icons.check), onPressed: _done),
         ],
       ),
       body: ListView(
@@ -410,15 +459,21 @@ class _ItemScreenState extends State<ItemScreen> with WidgetsBindingObserver {
             decoration: const InputDecoration(labelText: 'Remark', border: OutlineInputBorder()),
           ),
           const SizedBox(height: 24),
-          FilledButton.icon(onPressed: _done, icon: const Icon(Icons.check), label: const Text('Done')),
+          FilledButton.icon(
+              onPressed: _done, icon: const Icon(Icons.save), label: const Text('Save')),
           const SizedBox(height: 6),
-          const Center(
-            child: Text('Changes are saved automatically',
-                style: TextStyle(fontSize: 12, color: Colors.grey)),
+          Center(
+            child: Text(
+                auto
+                    ? 'Changes are saved automatically'
+                    : 'Press Save to keep your changes (you are asked if you leave without saving)',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 12, color: Colors.grey)),
           ),
           const SizedBox(height: 40),
         ],
       ),
+    ),
     );
   }
 }

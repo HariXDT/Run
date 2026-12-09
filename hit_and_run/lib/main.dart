@@ -6,13 +6,25 @@ import 'folder_screen.dart';
 import 'app_drawer.dart';
 import 'quick_settings.dart';
 import 'quick_snag.dart';
+import 'permission_gate.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Store.i.init();
   await QuickSettings.i.load();
   runApp(const HitAndRunApp());
+  // tell the person once if the data file had to be repaired
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    final note = Store.i.loadNote;
+    if (note != null) {
+      messengerKey.currentState?.showSnackBar(
+          SnackBar(content: Text(note), duration: const Duration(seconds: 10)));
+      Store.i.loadNote = null;
+    }
+  });
 }
+
+final GlobalKey<ScaffoldMessengerState> messengerKey = GlobalKey<ScaffoldMessengerState>();
 
 class HitAndRunApp extends StatelessWidget {
   const HitAndRunApp({super.key});
@@ -26,7 +38,8 @@ class HitAndRunApp extends StatelessWidget {
         colorSchemeSeed: const Color(0xFFD84315),
         useMaterial3: true,
       ),
-      home: const HomeScreen(),
+      scaffoldMessengerKey: messengerKey,
+      home: Store.i.blockedByPermission ? const PermissionGate() : const HomeScreen(),
     );
   }
 }

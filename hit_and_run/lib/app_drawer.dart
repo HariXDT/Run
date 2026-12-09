@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'store.dart';
+import 'quick_settings.dart';
 import 'quick_snag.dart';
 import 'backup_screen.dart';
 
@@ -60,8 +61,23 @@ class AppDrawer extends StatelessWidget {
                   color: Store.i.external ? null : Colors.orange),
               title: const Text('Storage'),
               subtitle: Text(Store.i.external
-                  ? 'Saved in ${Store.publicPath}'
-                  : 'App storage only (removed on uninstall)'),
+                  ? 'Copy also kept in ${Store.publicPath}'
+                  : 'App storage only (not kept if the app is uninstalled)'),
+            ),
+            ListenableBuilder(
+              listenable: QuickSettings.i,
+              builder: (_, __) => SwitchListTile(
+                secondary: const Icon(Icons.save_outlined),
+                title: const Text('Auto-save while typing'),
+                subtitle: Text(QuickSettings.i.autoSave
+                    ? 'On: changes are saved as you type'
+                    : 'Off: use the Save button. You are asked before leaving unsaved changes'),
+                value: QuickSettings.i.autoSave,
+                onChanged: (v) {
+                  QuickSettings.i.autoSave = v;
+                  QuickSettings.i.save();
+                },
+              ),
             ),
             FutureBuilder<PackageInfo>(
               future: PackageInfo.fromPlatform(),

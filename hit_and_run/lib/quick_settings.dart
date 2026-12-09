@@ -12,6 +12,7 @@ class QuickSettings extends ChangeNotifier {
   String lastTower = '';
   String lastArea = '';
   bool gridView = false; // false = list, true = box (grid) preview
+  bool autoSave = false; // false = Save button (asks before leaving unsaved changes)
 
   Future<File> _file() async {
     final d = await getApplicationSupportDirectory();
@@ -26,6 +27,7 @@ class QuickSettings extends ChangeNotifier {
       lastTower = (m['lastTower'] ?? '') as String;
       lastArea = (m['lastArea'] ?? '') as String;
       gridView = m['gridView'] == true;
+      autoSave = m['autoSave'] == true;
       // older versions stored a Telegram token here: rewrite the file without it
       if (m.containsKey('botToken') || m.containsKey('chatId')) await save();
     } catch (_) {}
@@ -39,6 +41,7 @@ class QuickSettings extends ChangeNotifier {
             'lastTower': lastTower,
             'lastArea': lastArea,
             'gridView': gridView,
+            'autoSave': autoSave,
           }),
           flush: true);
     } catch (_) {}
