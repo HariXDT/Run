@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
+import 'dart:typed_data';
 import 'backup.dart';
 import 'quick_export.dart' show fmtDT;
 import 'store.dart';
@@ -58,7 +59,7 @@ class _BackupScreenState extends State<BackupScreen> {
         ),
       );
 
-  Future<void> _export() async {
+  Future<void> _export({bool drive = false}) async {
     setState(() {
       _busy = true;
       _status = 'Packing your data...';
@@ -68,7 +69,24 @@ class _BackupScreenState extends State<BackupScreen> {
       final size = await zip.length();
       if (!mounted) return;
       setState(() => _status = 'Backup ready (${_mb(size)})');
-      await Share.shareXFiles([XFile(zip.path)], text: 'Hit and Run backup');
+      if (drive) {
+        // the phone's own "save" screen: pick Google Drive or any folder
+        if (size > 150 * 1048576) {
+          if (mounted) {
+            await _message('Large backup',
+                'This backup is ${_mb(size)}. Use "Export & share" and choose Drive in the share list - it handles big files better.');
+          }
+        } else {
+          final saved = await FilePicker.platform.saveFile(
+            dialogTitle: 'Save backup to Google Drive or a folder',
+            fileName: zip.uri.pathSegments.last,
+            bytes: Uint8List.fromList(await zip.readAsBytes()),
+          );
+          if (mounted) setState(() => _status = saved == null ? 'Not saved' : 'Backup saved');
+        }
+      } else {
+        await Share.shareXFiles([XFile(zip.path)], text: 'Run Snag backup');
+      }
     } catch (e) {
       if (mounted) {
         setState(() => _status = '');
@@ -230,9 +248,18 @@ class _BackupScreenState extends State<BackupScreen> {
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton.icon(
-                      onPressed: _busy ? null : _export,
+                      onPressed: _busy ? null : () => _export(),
                       icon: const Icon(Icons.upload),
                       label: const Text('Export & share'),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: _busy ? null : () => _export(drive: true),
+                      icon: const Icon(Icons.add_to_drive),
+                      label: const Text('Save to Drive / folder'),
                     ),
                   ),
                 ],
@@ -249,7 +276,7 @@ class _BackupScreenState extends State<BackupScreen> {
                   const Text('Import data',
                       style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 8),
-                  const Text('Choose a backup file made by this app. You can merge it into this '
+                  const Text('Choose a backup file made by Run Snag. You can merge it into this '
                       "phone's data or replace everything."),
                   const SizedBox(height: 12),
                   SizedBox(
@@ -301,7 +328,7 @@ class _BackupScreenState extends State<BackupScreen> {
           ),
           const SizedBox(height: 12),
           const Text(
-            'Tip: install the same Hit and Run app on the new phone first. Backups are kept in '
+            'Tip: install the same Run Snag app on the new phone first. Backups are kept in '
             'the HitAndRun/Exports folder.',
             style: TextStyle(color: Colors.grey),
           ),

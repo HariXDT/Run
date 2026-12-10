@@ -4,6 +4,7 @@ import 'models.dart';
 import 'store.dart';
 import 'item_screen.dart';
 import 'export.dart';
+import 'photo_tools.dart';
 import 'quick_settings.dart';
 import 'widgets.dart';
 
@@ -18,19 +19,217 @@ class ReportScreen extends StatefulWidget {
 class _ReportScreenState extends State<ReportScreen> {
   String filter = 'All';
   bool busy = false;
+  final Set<String> _collapsed = {}; // areas folded shut
 
-  Future<void> _export(Future<void> Function(Report) fn) async {
+  void _toast(String m) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+
+  /// Excel / PDF of the whole report, or of one area. Asks for the photo quality first.
+  Future<void> _exportWith({required bool pdf, String? area}) async {
+    if (busy) return; // one export at a time
+    final what = pdf ? 'PDF' : 'Excel';
+    final o = await askExportOptions(context,
+        title: area == null ? 'Export $what' : 'Export area as $what',
+        subtitle: area == null ? widget.report.title : 'Area: $area');
+    if (o == null || !mounted) return;
+    QuickSettings.i.exportQuality = o.quality.name;
+    QuickSettings.i.save();
     setState(() => busy = true);
     try {
-      await fn(widget.report);
+      final ok = pdf
+          ? await exportPdf(widget.report, o, area: area)
+          : await exportExcel(widget.report, o, area: area);
+      if (mounted && ok && o.saveAs) _toast('Saved');
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Export failed: $e')));
-      }
+      if (mounted) _toast('Export failed: $e');
     }
     if (mounted) setState(() => busy = false);
   }
+
+  // ---------- managing snags ----------
+  Future<void> _toggleClosed(Item it) async {
+    if (!it.closed) {
+      it.desnagDate ??= DateTime.now();
+      await Store.i.save();
+      return;
+    }
+    final ok = await confirm(context, 'Reopen this snag?',
+        body: 'The de-snagging photo and date will be cleared.');
+    if (!ok) return;
+    final p = it.desnagPhoto;
+    it.desnagPhoto = null;
+    it.desnagDate = null;
+    Store.i.deletePhotoFile(p);
+    await Store.i.save();
+  }
+
+  Future<void> _deleteItem(Item it) async {
+    final list = widget.report.items;
+    final idx = list.indexOf(it);
+    if (idx < 0) return;
+    list.removeAt(idx);
+    await Store.i.save();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: const Text('Snag deleted'),
+      action: SnackBarAction(
+        label: 'UNDO',
+        onPressed: () {
+          list.insert(idx.clamp(0, list.length), it);
+          Store.i.save();
+        },
+      ),
+    ));
+  }
+
+  Future<void> _moveItem(Item it) async {
+    final r = widget.report;
+    final pick = await showDialog<String>(
+      context: context,
+      builder: (_) => SimpleDialog(
+        title: const Text('Move to area'),
+        children: [
+          for (final f in r.folders)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, f),
+              child: Text(f),
+            ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, ''),
+            child: const Text('No area (ungrouped)'),
+          ),
+        ],
+      ),
+    );
+    if (pick == null) return;
+    it.folder = pick;
+    await Store.i.save();
+  }
+
+  /// Hold a snag: quick actions.
+  Future<void> _itemActions(Item it) async {
+    final act = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              title: Text(it.description.isEmpty ? '(no description)' : it.description,
+                  maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.bold)),
+            ),
+            ListTile(
+                leading: const Icon(Icons.edit_outlined),
+                title: const Text('Edit'),
+                onTap: () => Navigator.pop(ctx, 'edit')),
+            ListTile(
+                leading: Icon(it.closed ? Icons.replay : Icons.check_circle_outline),
+                title: Text(it.closed ? 'Reopen (mark Open)' : 'Mark as Closed'),
+                onTap: () => Navigator.pop(ctx, 'status')),
+            ListTile(
+                leading: const Icon(Icons.drive_file_move_outline),
+                title: const Text('Move to another area'),
+                onTap: () => Navigator.pop(ctx, 'move')),
+            ListTile(
+                leading: const Icon(Icons.delete_outline, color: Colors.red),
+                title: const Text('Delete', style: TextStyle(color: Colors.red)),
+                onTap: () => Navigator.pop(ctx, 'delete')),
+          ],
+        ),
+      ),
+    );
+    if (act == null || !mounted) return;
+    switch (act) {
+      case 'edit':
+        _openItem(it);
+      case 'status':
+        await _toggleClosed(it);
+      case 'move':
+        await _moveItem(it);
+      case 'delete':
+        if (await confirm(context, 'Delete this snag?')) await _deleteItem(it);
+    }
+  }
+
+  /// Hold an area and drag it to a new place. This is also the order in Excel and PDF.
+  Future<void> _arrangeAreas() async {
+    final r = widget.report;
+    if (r.folders.length < 2) {
+      _toast('Add at least two areas to arrange them');
+      return;
+    }
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.7),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text('Arrange areas',
+                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  ),
+                ),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text('Hold an area, then slide it up or down.',
+                        style: TextStyle(color: Colors.grey)),
+                  ),
+                ),
+                Flexible(
+                  child: ReorderableListView(
+                    shrinkWrap: true,
+                    onReorder: (a, b) async {
+                      if (b > a) b -= 1;
+                      final f = r.folders.removeAt(a);
+                      r.folders.insert(b, f);
+                      setS(() {});
+                      await Store.i.save();
+                    },
+                    children: [
+                      for (final f in r.folders)
+                        ListTile(
+                          key: ValueKey('area_$f'),
+                          leading: const Icon(Icons.drag_handle),
+                          title: Text(f),
+                          trailing: Text('${r.items.where((e) => e.folder == f).length}'),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  Widget _swipeBg(Color color, IconData icon, String text, Alignment align) => Container(
+        margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(12)),
+        alignment: align,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: Colors.white),
+            const SizedBox(width: 8),
+            Text(text, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+          ],
+        ),
+      );
 
   Future<void> _newFolder() async {
     final c = TextEditingController();
@@ -107,7 +306,28 @@ class _ReportScreenState extends State<ReportScreen> {
         MaterialPageRoute(builder: (_) => ItemScreen(report: widget.report, item: it)),
       );
 
+  /// Slide right = close / reopen, slide left = delete. Hold = more actions.
   Widget _listItem(Item it, int sr) {
+    return Dismissible(
+      key: ValueKey('snag_${it.id}'),
+      background: it.closed
+          ? _swipeBg(Colors.orange.shade700, Icons.replay, 'Reopen', Alignment.centerLeft)
+          : _swipeBg(Colors.green.shade700, Icons.check, 'Close', Alignment.centerLeft),
+      secondaryBackground:
+          _swipeBg(Colors.red.shade700, Icons.delete, 'Delete', Alignment.centerRight),
+      confirmDismiss: (dir) async {
+        if (dir == DismissDirection.startToEnd) {
+          await _toggleClosed(it);
+          return false; // the snag stays in the list
+        }
+        return confirm(context, 'Delete this snag?');
+      },
+      onDismissed: (_) => _deleteItem(it),
+      child: _listCard(it, sr),
+    );
+  }
+
+  Widget _listCard(Item it, int sr) {
     final sub = [
       it.trade,
       if (it.location.isNotEmpty) it.location,
@@ -119,6 +339,7 @@ class _ReportScreenState extends State<ReportScreen> {
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
         onTap: () => _openItem(it),
+        onLongPress: () => _itemActions(it),
         child: Padding(
           padding: const EdgeInsets.all(10),
           child: Row(
@@ -158,6 +379,7 @@ class _ReportScreenState extends State<ReportScreen> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       child: InkWell(
         onTap: () => _openItem(it),
+        onLongPress: () => _itemActions(it),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -242,32 +464,78 @@ class _ReportScreenState extends State<ReportScreen> {
           final shown = g.value.where(pass).toList();
           if (filter != 'All' && shown.isEmpty) continue;
           final isFolder = g.key != kUngrouped;
+          final folded = _collapsed.contains(g.key);
+          final hasItems = g.value.isNotEmpty;
           slivers.add(SliverToBoxAdapter(
-            child: Container(
-              margin: const EdgeInsets.only(top: 6),
-              color: Theme.of(context).colorScheme.surfaceContainerHighest,
-              padding: const EdgeInsets.only(left: 16, right: 4),
-              height: 44,
-              child: Row(
-                children: [
-                  Icon(isFolder ? Icons.folder : Icons.folder_off_outlined, size: 20),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text('${g.key}  (${g.value.length})',
-                        style: const TextStyle(fontWeight: FontWeight.bold)),
-                  ),
-                  if (isFolder)
-                    PopupMenuButton<String>(
-                      onSelected: (_) => _deleteFolder(g.key),
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(value: 'delete', child: Text('Delete area')),
+            child: Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Material(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                child: InkWell(
+                  onTap: () =>
+                      setState(() => folded ? _collapsed.remove(g.key) : _collapsed.add(g.key)),
+                  onLongPress: r.folders.length > 1 ? _arrangeAreas : null,
+                  child: SizedBox(
+                    height: 50,
+                    child: Row(
+                      children: [
+                        const SizedBox(width: 6),
+                        AnimatedRotation(
+                          turns: folded ? -0.25 : 0,
+                          duration: const Duration(milliseconds: 180),
+                          child: const Icon(Icons.expand_more),
+                        ),
+                        const SizedBox(width: 4),
+                        Icon(isFolder ? Icons.folder : Icons.folder_off_outlined, size: 20),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text('${g.key}  (${g.value.length})',
+                              style: const TextStyle(fontWeight: FontWeight.bold)),
+                        ),
+                        if (hasItems || isFolder || r.folders.length > 1)
+                          PopupMenuButton<String>(
+                            tooltip: 'Area options',
+                            onSelected: (v) {
+                              if (v == 'xlsx') _exportWith(pdf: false, area: g.key);
+                              if (v == 'pdf') _exportWith(pdf: true, area: g.key);
+                              if (v == 'arrange') _arrangeAreas();
+                              if (v == 'delete') _deleteFolder(g.key);
+                            },
+                            itemBuilder: (_) => [
+                              if (hasItems)
+                                const PopupMenuItem(
+                                    value: 'xlsx',
+                                    child: ListTile(
+                                        leading: Icon(Icons.table_chart),
+                                        title: Text('Export this area (Excel)'))),
+                              if (hasItems)
+                                const PopupMenuItem(
+                                    value: 'pdf',
+                                    child: ListTile(
+                                        leading: Icon(Icons.picture_as_pdf),
+                                        title: Text('Export this area (PDF)'))),
+                              if (r.folders.length > 1)
+                                const PopupMenuItem(
+                                    value: 'arrange',
+                                    child: ListTile(
+                                        leading: Icon(Icons.swap_vert),
+                                        title: Text('Arrange areas'))),
+                              if (isFolder)
+                                const PopupMenuItem(
+                                    value: 'delete',
+                                    child: ListTile(
+                                        leading: Icon(Icons.delete_outline),
+                                        title: Text('Delete area'))),
+                            ],
+                          ),
                       ],
                     ),
-                ],
+                  ),
+                ),
               ),
             ),
           ));
-          if (shown.isEmpty) continue;
+          if (shown.isEmpty || folded) continue;
           if (grid) {
             slivers.add(SliverPadding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
@@ -318,12 +586,12 @@ class _ReportScreenState extends State<ReportScreen> {
               IconButton(
                 tooltip: 'Export Excel',
                 icon: const Icon(Icons.table_chart),
-                onPressed: busy ? null : () => _export(exportExcel),
+                onPressed: busy ? null : () => _exportWith(pdf: false),
               ),
               IconButton(
                 tooltip: 'Export PDF',
                 icon: const Icon(Icons.picture_as_pdf),
-                onPressed: busy ? null : () => _export(exportPdf),
+                onPressed: busy ? null : () => _exportWith(pdf: true),
               ),
             ],
             bottom: busy

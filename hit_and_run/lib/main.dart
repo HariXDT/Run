@@ -32,7 +32,7 @@ class HitAndRunApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Hit and Run',
+      title: 'Run Snag',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorSchemeSeed: const Color(0xFFD84315),
@@ -62,7 +62,7 @@ class HomeScreen extends StatelessWidget {
               children: [
                 Image.asset('assets/logo.png', height: 32),
                 const SizedBox(width: 10),
-                const Text('Hit and Run'),
+                const Text('Run Snag'),
               ],
             ),
             actions: [

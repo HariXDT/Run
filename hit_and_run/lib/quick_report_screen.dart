@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'models.dart';
+import 'photo_tools.dart';
 import 'quick_export.dart';
 import 'quick_settings.dart';
 import 'quick_snag_edit.dart';
@@ -112,12 +113,23 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
       _toast('WhatsApp takes about 30 photos at once - select fewer');
       return;
     }
+    ExportOptions? o;
+    if (kind != 'wa') {
+      o = await askExportOptions(context,
+          title: kind == 'pdf' ? 'Export PDF' : 'Export Excel',
+          subtitle: '${list.length} snags');
+      if (o == null || !mounted) return;
+      QuickSettings.i.exportQuality = o.quality.name;
+      QuickSettings.i.save();
+    }
     setState(() => _busy = true);
     try {
       if (kind == 'xlsx') {
-        await exportQuickExcel(r, list);
+        final ok = await exportQuickExcel(r, list, o!);
+        if (mounted && ok && o.saveAs) _toast('Saved');
       } else if (kind == 'pdf') {
-        await exportQuickPdf(r, list);
+        final ok = await exportQuickPdf(r, list, o!);
+        if (mounted && ok && o.saveAs) _toast('Saved');
       } else {
         await shareQuickWhatsApp(list);
       }

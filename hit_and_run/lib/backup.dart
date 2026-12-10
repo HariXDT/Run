@@ -95,7 +95,7 @@ Future<BackupPreview> previewBackup(String path) async {
     }
     final f = arc.findFile('data.json');
     if (f == null) {
-      throw BackupError('This is not a Hit and Run backup (data.json is missing).');
+      throw BackupError('This is not a Run Snag backup (data.json is missing).');
     }
     final Map<String, dynamic> j;
     try {
@@ -134,7 +134,7 @@ Future<String> applyBackup(String path, {required bool replace}) async {
 
     final dataFile = File('${work.path}/data.json');
     if (!await dataFile.exists()) {
-      throw BackupError('This is not a Hit and Run backup (data.json is missing).');
+      throw BackupError('This is not a Run Snag backup (data.json is missing).');
     }
 
     // photos

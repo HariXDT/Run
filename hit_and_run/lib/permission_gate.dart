@@ -62,7 +62,7 @@ class _PermissionGateState extends State<PermissionGate> with WidgetsBindingObse
                 const SizedBox(height: 12),
                 const Text(
                   'Your snags and photos are in the HitAndRun folder on this phone. '
-                  'Hit and Run needs "All files access" once, to bring them back into the app. '
+                  'Run Snag needs "All files access" once, to bring them back into the app. '
                   'Nothing has been deleted.',
                   textAlign: TextAlign.center,
                 ),
