@@ -29,8 +29,8 @@ Report _scope(Report r, String? area) {
   );
 }
 
-Future<String> _signature(Report r, ExportOptions o) => exportSignature(
-      jsonEncode(r.toJson()),
+Future<String> _signature(Report r, ExportOptions o, {bool fitout = false}) => exportSignature(
+      '${fitout ? 'fitout|' : ''}${jsonEncode(r.toJson())}',
       [for (final i in r.items) ...[...i.photos, i.desnagPhoto]],
       o.quality,
     );
@@ -50,11 +50,11 @@ String _area(Item it, Report r) =>
 /// Excel columns:
 /// Sr No | Date | MEP/Civil | Status | Area | Location | Photo 1..N (min 2) |
 /// Description | Priority | De-snagging Photo | De-snagging Date | Remark
-Future<bool> exportExcel(Report r, ExportOptions o, {String? area}) async {
+Future<bool> exportExcel(Report r, ExportOptions o, {String? area, bool fitout = false}) async {
   r = _scope(r, area);
   _q = o.quality;
-  final sig = await _signature(r, o);
-  final out = await exportFile(r.title, 'xlsx');
+  final sig = await _signature(r, o, fitout: fitout);
+  final out = await exportFile(r.title, 'xlsx', prefix: fitout ? 'Fitout_' : '');
   if (await ExportCache.isFresh(out.path, sig)) {
     return deliverExport(out, r.title, o); // nothing changed: reuse the file
   }
@@ -71,11 +71,11 @@ Future<bool> exportExcel(Report r, ExportOptions o, {String? area}) async {
     'Status',
     'Area',
     'Location',
-    for (var p = 1; p <= np; p++) 'Photo $p',
+    for (var p = 1; p <= np; p++) '${fitout ? 'Before Photo' : 'Photo'} $p',
     'Description',
     'Priority',
-    'De-snagging Photo',
-    'De-snagging Date',
+    fitout ? 'After Photo' : 'De-snagging Photo',
+    fitout ? 'After Date' : 'De-snagging Date',
     'Remark',
   ];
   final cPhoto0 = 7;
@@ -87,7 +87,7 @@ Future<bool> exportExcel(Report r, ExportOptions o, {String? area}) async {
 
   final wb = xio.Workbook();
   final sh = wb.worksheets[0];
-  sh.name = 'Snag List';
+  sh.name = fitout ? 'Fitout' : 'Snag List';
 
   final hdr = wb.styles.add('hdr');
   hdr.bold = true;
@@ -166,7 +166,7 @@ Future<bool> exportExcel(Report r, ExportOptions o, {String? area}) async {
     sh.getRangeByIndex(row, 2).setText(fmtDate(it.date));
     sh.getRangeByIndex(row, 3).setText(it.trade);
     final stat = sh.getRangeByIndex(row, 4);
-    stat.setText(it.closed ? 'Closed' : 'Open');
+    stat.setText(fitout ? (it.closed ? 'Done' : 'Pending') : (it.closed ? 'Closed' : 'Open'));
     stat.cellStyle = it.closed ? stClosed : stOpen;
     sh.getRangeByIndex(row, 5).setText(_area(it, r));
     sh.getRangeByIndex(row, 6).setText(it.location);
@@ -195,11 +195,11 @@ Future<bool> exportExcel(Report r, ExportOptions o, {String? area}) async {
 
 /// PDF in the Report & Run style: header, folder headings, numbered items with
 /// photo(s) scaled to their own aspect ratio, and Date / Area / Location / Description.
-Future<bool> exportPdf(Report r, ExportOptions o, {String? area}) async {
+Future<bool> exportPdf(Report r, ExportOptions o, {String? area, bool fitout = false}) async {
   r = _scope(r, area);
   _q = o.quality;
-  final sig = await _signature(r, o);
-  final out = await exportFile(r.title, 'pdf');
+  final sig = await _signature(r, o, fitout: fitout);
+  final out = await exportFile(r.title, 'pdf', prefix: fitout ? 'Fitout_' : '');
   if (await ExportCache.isFresh(out.path, sig)) {
     return deliverExport(out, r.title, o); // nothing changed: reuse the file
   }
@@ -234,7 +234,7 @@ Future<bool> exportPdf(Report r, ExportOptions o, {String? area}) async {
                 borderRadius: pw.BorderRadius.circular(3),
               ),
               child: pw.Text(
-                closed ? 'CLOSED' : 'OPEN',
+                fitout ? (closed ? 'DONE' : 'PENDING') : (closed ? 'CLOSED' : 'OPEN'),
                 style: pw.TextStyle(
                     fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.white),
               ),
@@ -271,8 +271,57 @@ Future<bool> exportPdf(Report r, ExportOptions o, {String? area}) async {
           kv('Area:', g.key),
           kv('Date:', fmtDate(it.date)),
           if (it.location.isNotEmpty) kv('Location:', it.location),
+          if (fitout && it.desnagDate != null) kv('Done on:', fmtDate(it.desnagDate)),
+          if (fitout && it.remark.isNotEmpty) kv('Remark:', it.remark),
         ],
       );
+
+      // Fitout: BEFORE photo on the left, AFTER photo beside it, details on the right
+      if (fitout) {
+        final ab = it.desnagPhoto == null ? null : await _bytes(it.desnagPhoto);
+        final after = ab == null ? null : pw.MemoryImage(ab);
+        pw.Widget shot(String label, pw.MemoryImage? im) => pw.SizedBox(
+              width: 152,
+              child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text(label, style: bold(8)),
+                  pw.SizedBox(height: 2),
+                  pw.SizedBox(
+                    width: 152,
+                    height: 175,
+                    child: im == null
+                        ? pw.Container(
+                            decoration: pw.BoxDecoration(
+                                border: pw.Border.all(color: PdfColors.grey400)),
+                            alignment: pw.Alignment.center,
+                            child: pw.Text('no photo',
+                                style: pw.TextStyle(fontSize: 8, color: PdfColors.grey600)),
+                          )
+                        : pw.Image(im, fit: pw.BoxFit.contain),
+                  ),
+                ],
+              ),
+            );
+        final rows = imgs.isEmpty ? 1 : imgs.length;
+        for (var k = 0; k < rows; k++) {
+          body.add(pw.Padding(
+            padding: const pw.EdgeInsets.only(bottom: 8),
+            child: pw.Row(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.SizedBox(width: 26, child: pw.Text(k == 0 ? '($n)' : '', style: bold(9))),
+                shot(k == 0 ? 'BEFORE' : 'BEFORE (${k + 1})', imgs.isEmpty ? null : imgs[k]),
+                pw.SizedBox(width: 8),
+                k == 0 ? shot('AFTER', after) : pw.SizedBox(width: 152),
+                pw.SizedBox(width: 10),
+                pw.Expanded(child: k == 0 ? text : pw.SizedBox()),
+              ],
+            ),
+          ));
+        }
+        continue;
+      }
 
       // max 4 photos per block so a block never gets taller than a page
       final chunks = <List<pw.MemoryImage>>[];
@@ -330,12 +379,12 @@ Future<bool> exportPdf(Report r, ExportOptions o, {String? area}) async {
                   text:
                       'Title: ${r.title}     Created: ${fmtDate(r.created)}     No. Items: ${r.items.length}     '),
               pw.TextSpan(
-                  text: 'Open: $nOpen',
+                  text: '${fitout ? 'Pending' : 'Open'}: $nOpen',
                   style: pw.TextStyle(
                       fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.red700)),
               pw.TextSpan(text: '     '),
               pw.TextSpan(
-                  text: 'Closed: $nClosed',
+                  text: '${fitout ? 'Done' : 'Closed'}: $nClosed',
                   style: pw.TextStyle(
                       fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.green700)),
             ],

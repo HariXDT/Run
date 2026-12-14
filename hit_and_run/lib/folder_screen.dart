@@ -31,16 +31,27 @@ class FolderScreen extends StatelessWidget {
                       title: Text(r.title),
                       subtitle: Text(
                           '${fmtDate(r.created)}  •  ${r.items.length} snags, $closed closed'),
-                      trailing: IconButton(
-                        icon: const Icon(Icons.delete_outline),
-                        onPressed: () async {
-                          final ok = await confirm(context, 'Delete report?',
-                              body: '"${r.title}" and all its snags will be removed.');
-                          if (ok) {
-                            folder.reports.remove(r);
-                            await Store.i.save();
+                      trailing: PopupMenuButton<String>(
+                        onSelected: (v) async {
+                          if (v == 'rename') {
+                            final n = await askText(context, 'Rename report', initial: r.title);
+                            if (n != null && n.trim().isNotEmpty) {
+                              r.title = n.trim();
+                              await Store.i.save();
+                            }
+                          } else if (v == 'delete') {
+                            final ok = await confirm(context, 'Delete report?',
+                                body: '"${r.title}" and all its snags will be removed.');
+                            if (ok) {
+                              folder.reports.remove(r);
+                              await Store.i.save();
+                            }
                           }
                         },
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(value: 'rename', child: Text('Rename')),
+                          PopupMenuItem(value: 'delete', child: Text('Delete')),
+                        ],
                       ),
                       onTap: () => Navigator.push(
                         context,

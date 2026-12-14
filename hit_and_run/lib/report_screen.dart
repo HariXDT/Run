@@ -10,7 +10,8 @@ import 'widgets.dart';
 
 class ReportScreen extends StatefulWidget {
   final Report report;
-  const ReportScreen({super.key, required this.report});
+  final bool fitout; // true = Fitout report (BEFORE / AFTER) instead of a snag list
+  const ReportScreen({super.key, required this.report, this.fitout = false});
 
   @override
   State<ReportScreen> createState() => _ReportScreenState();
@@ -37,13 +38,21 @@ class _ReportScreenState extends State<ReportScreen> {
     setState(() => busy = true);
     try {
       final ok = pdf
-          ? await exportPdf(widget.report, o, area: area)
-          : await exportExcel(widget.report, o, area: area);
+          ? await exportPdf(widget.report, o, area: area, fitout: widget.fitout)
+          : await exportExcel(widget.report, o, area: area, fitout: widget.fitout);
       if (mounted && ok && o.saveAs) _toast('Saved');
     } catch (e) {
       if (mounted) _toast('Export failed: $e');
     }
     if (mounted) setState(() => busy = false);
+  }
+
+  Future<void> _renameReport() async {
+    final n = await askText(context, 'Rename report', initial: widget.report.title);
+    if (n != null && n.trim().isNotEmpty && n.trim() != widget.report.title) {
+      widget.report.title = n.trim();
+      await Store.i.save();
+    }
   }
 
   // ---------- managing snags ----------
@@ -53,8 +62,11 @@ class _ReportScreenState extends State<ReportScreen> {
       await Store.i.save();
       return;
     }
-    final ok = await confirm(context, 'Reopen this snag?',
-        body: 'The de-snagging photo and date will be cleared.');
+    final ok = await confirm(
+        context, widget.fitout ? 'Mark this item as pending?' : 'Reopen this snag?',
+        body: widget.fitout
+            ? 'The AFTER photo and date will be cleared.'
+            : 'The de-snagging photo and date will be cleared.');
     if (!ok) return;
     final p = it.desnagPhoto;
     it.desnagPhoto = null;
@@ -72,7 +84,7 @@ class _ReportScreenState extends State<ReportScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).clearSnackBars();
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: const Text('Snag deleted'),
+      content: Text(widget.fitout ? 'Item deleted' : 'Snag deleted'),
       action: SnackBarAction(
         label: 'UNDO',
         onPressed: () {
@@ -126,8 +138,15 @@ class _ReportScreenState extends State<ReportScreen> {
                 onTap: () => Navigator.pop(ctx, 'edit')),
             ListTile(
                 leading: Icon(it.closed ? Icons.replay : Icons.check_circle_outline),
-                title: Text(it.closed ? 'Reopen (mark Open)' : 'Mark as Closed'),
+                title: Text(widget.fitout
+                    ? (it.closed ? 'Mark as pending' : 'Mark as done')
+                    : (it.closed ? 'Reopen (mark Open)' : 'Mark as Closed')),
                 onTap: () => Navigator.pop(ctx, 'status')),
+            if (widget.fitout)
+              ListTile(
+                  leading: const Icon(Icons.add_a_photo_outlined),
+                  title: const Text('Add AFTER photo'),
+                  onTap: () => Navigator.pop(ctx, 'after')),
             ListTile(
                 leading: const Icon(Icons.drive_file_move_outline),
                 title: const Text('Move to another area'),
@@ -144,12 +163,16 @@ class _ReportScreenState extends State<ReportScreen> {
     switch (act) {
       case 'edit':
         _openItem(it);
+      case 'after':
+        _openItem(it, tab: 1);
       case 'status':
         await _toggleClosed(it);
       case 'move':
         await _moveItem(it);
       case 'delete':
-        if (await confirm(context, 'Delete this snag?')) await _deleteItem(it);
+        if (await confirm(context, 'Delete this ${widget.fitout ? 'item' : 'snag'}?')) {
+          await _deleteItem(it);
+        }
     }
   }
 
@@ -301,18 +324,66 @@ class _ReportScreenState extends State<ReportScreen> {
     );
   }
 
-  void _openItem(Item it) => Navigator.push(
+  void _openItem(Item it, {int tab = 0}) => Navigator.push(
         context,
         MaterialPageRoute(builder: (_) => ItemScreen(report: widget.report, item: it)),
       );
+
+  /// Fitout preview: BEFORE photo on the left, AFTER photo on the right.
+  Widget _prePost(Item it, {double? width, double? height}) {
+    final scheme = Theme.of(context).colorScheme;
+    Widget half(String? name, IconData empty, String tag) => Expanded(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              name == null
+                  ? Container(
+                      color: scheme.surfaceContainerHighest,
+                      child: Icon(empty, size: 20),
+                    )
+                  : Image.file(
+                      File(Store.i.photoPath(name)),
+                      fit: BoxFit.cover,
+                      cacheWidth: 400,
+                      errorBuilder: (_, __, ___) => Container(
+                        color: scheme.surfaceContainerHighest,
+                        child: const Icon(Icons.broken_image_outlined),
+                      ),
+                    ),
+              Positioned(
+                left: 3,
+                bottom: 3,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                  decoration: BoxDecoration(
+                      color: Colors.black54, borderRadius: BorderRadius.circular(4)),
+                  child: Text(tag,
+                      style: const TextStyle(
+                          color: Colors.white, fontSize: 8, fontWeight: FontWeight.bold)),
+                ),
+              ),
+            ],
+          ),
+        );
+    final row = Row(
+      children: [
+        half(it.photos.isEmpty ? null : it.photos.first, Icons.photo_outlined, 'BEFORE'),
+        const SizedBox(width: 2),
+        half(it.desnagPhoto, Icons.hourglass_empty, 'AFTER'),
+      ],
+    );
+    return width == null ? row : SizedBox(width: width, height: height, child: row);
+  }
 
   /// Slide right = close / reopen, slide left = delete. Hold = more actions.
   Widget _listItem(Item it, int sr) {
     return Dismissible(
       key: ValueKey('snag_${it.id}'),
       background: it.closed
-          ? _swipeBg(Colors.orange.shade700, Icons.replay, 'Reopen', Alignment.centerLeft)
-          : _swipeBg(Colors.green.shade700, Icons.check, 'Close', Alignment.centerLeft),
+          ? _swipeBg(Colors.orange.shade700, Icons.replay, widget.fitout ? 'Pending' : 'Reopen',
+              Alignment.centerLeft)
+          : _swipeBg(Colors.green.shade700, Icons.check, widget.fitout ? 'Done' : 'Close',
+              Alignment.centerLeft),
       secondaryBackground:
           _swipeBg(Colors.red.shade700, Icons.delete, 'Delete', Alignment.centerRight),
       confirmDismiss: (dir) async {
@@ -320,7 +391,7 @@ class _ReportScreenState extends State<ReportScreen> {
           await _toggleClosed(it);
           return false; // the snag stays in the list
         }
-        return confirm(context, 'Delete this snag?');
+        return confirm(context, 'Delete this ${widget.fitout ? 'item' : 'snag'}?');
       },
       onDismissed: (_) => _deleteItem(it),
       child: _listCard(it, sr),
@@ -345,7 +416,11 @@ class _ReportScreenState extends State<ReportScreen> {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              ClipRRect(borderRadius: BorderRadius.circular(10), child: _photoOf(it, size: 78)),
+              ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: widget.fitout
+                      ? _prePost(it, width: 118, height: 78)
+                      : _photoOf(it, size: 78)),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -361,7 +436,7 @@ class _ReportScreenState extends State<ReportScreen> {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(color: Theme.of(context).hintColor, fontSize: 13)),
                     const SizedBox(height: 6),
-                    StatusBadge(closed: it.closed),
+                    StatusBadge(closed: it.closed, fitout: widget.fitout),
                   ],
                 ),
               ),
@@ -387,8 +462,11 @@ class _ReportScreenState extends State<ReportScreen> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  _photoOf(it, cache: 500),
-                  Positioned(top: 6, right: 6, child: StatusBadge(closed: it.closed)),
+                  if (widget.fitout) _prePost(it) else _photoOf(it, cache: 500),
+                  Positioned(
+                      top: 6,
+                      right: 6,
+                      child: StatusBadge(closed: it.closed, fitout: widget.fitout)),
                   Positioned(
                     left: 6,
                     top: 6,
@@ -400,7 +478,7 @@ class _ReportScreenState extends State<ReportScreen> {
                           style: const TextStyle(color: Colors.white, fontSize: 11)),
                     ),
                   ),
-                  if (it.location.isNotEmpty)
+                  if (it.location.isNotEmpty && !widget.fitout)
                     Positioned(
                       left: 6,
                       right: 6,
@@ -431,7 +509,10 @@ class _ReportScreenState extends State<ReportScreen> {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                   const SizedBox(height: 2),
-                  Text('${it.trade}  •  ${fmtDate(it.date)}',
+                  Text(
+                      widget.fitout && it.location.isNotEmpty
+                          ? '${it.location}  •  ${fmtDate(it.date)}'
+                          : '${it.trade}  •  ${fmtDate(it.date)}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: Theme.of(context).hintColor, fontSize: 11)),
@@ -593,6 +674,24 @@ class _ReportScreenState extends State<ReportScreen> {
                 icon: const Icon(Icons.picture_as_pdf),
                 onPressed: busy ? null : () => _exportWith(pdf: true),
               ),
+              PopupMenuButton<String>(
+                tooltip: 'More',
+                onSelected: (v) {
+                  if (v == 'rename') _renameReport();
+                  if (v == 'arrange') _arrangeAreas();
+                },
+                itemBuilder: (_) => [
+                  const PopupMenuItem(
+                      value: 'rename',
+                      child: ListTile(
+                          leading: Icon(Icons.edit_outlined), title: Text('Rename report'))),
+                  if (r.folders.length > 1)
+                    const PopupMenuItem(
+                        value: 'arrange',
+                        child: ListTile(
+                            leading: Icon(Icons.swap_vert), title: Text('Arrange areas'))),
+                ],
+              ),
             ],
             bottom: busy
                 ? const PreferredSize(
@@ -611,27 +710,31 @@ class _ReportScreenState extends State<ReportScreen> {
                       child: SegmentedButton<String>(
                         showSelectedIcon: false,
                         segments: ['All', 'Open', 'Closed']
-                            .map((e) => ButtonSegment(value: e, label: Text(e)))
+                            .map((e) => ButtonSegment(
+                                value: e,
+                                label: Text(widget.fitout
+                                    ? (e == 'Open' ? 'Pending' : e == 'Closed' ? 'Done' : e)
+                                    : e)))
                             .toList(),
                         selected: {filter},
                         onSelectionChanged: (s) => setState(() => filter = s.first),
                       ),
                     ),
                     const SizedBox(width: 12),
-                    Text('$closed/${r.items.length} closed'),
+                    Text('$closed/${r.items.length} ${widget.fitout ? 'done' : 'closed'}'),
                   ],
                 ),
               ),
               Expanded(
                 child: r.items.isEmpty || slivers.length <= 1
-                    ? const Center(child: Text('No snags here.'))
+                    ? Center(child: Text(widget.fitout ? 'No items here.' : 'No snags here.'))
                     : CustomScrollView(slivers: slivers),
               ),
             ],
           ),
           floatingActionButton: FloatingActionButton.extended(
             icon: const Icon(Icons.add_a_photo),
-            label: const Text('Add snag'),
+            label: Text(widget.fitout ? 'Add item' : 'Add snag'),
             onPressed: () => Navigator.push(
               context,
               MaterialPageRoute(builder: (_) => ItemScreen(report: r)),
