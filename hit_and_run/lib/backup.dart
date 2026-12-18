@@ -58,9 +58,8 @@ Future<File> createBackupZip({String prefix = 'HitAndRun_Backup'}) async {
 class _Parsed {
   final List<Folder> folders;
   final List<QuickReport> quick;
-  final List<Report> fitout;
   final String company;
-  _Parsed(this.folders, this.quick, this.fitout, this.company);
+  _Parsed(this.folders, this.quick, this.company);
 
   factory _Parsed.from(Map<String, dynamic> j) => _Parsed(
         (j['folders'] as List? ?? [])
@@ -69,9 +68,6 @@ class _Parsed {
         (j['quick'] as List? ?? [])
             .map((e) => QuickReport.fromJson(Map<String, dynamic>.from(e)))
             .toList(),
-        (j['fitout'] as List? ?? [])
-            .map((e) => Report.fromJson(Map<String, dynamic>.from(e)))
-            .toList(),
         (j['company'] ?? '') as String,
       );
 
@@ -79,13 +75,11 @@ class _Parsed {
   int get items =>
       folders.fold(0, (a, f) => a + f.reports.fold(0, (b, r) => b + r.items.length));
   int get snags => quick.fold(0, (a, q) => a + q.snags.length);
-  int get fitoutItems => fitout.fold(0, (a, r) => a + r.items.length);
 }
 
 class BackupPreview {
-  final int folders, reports, items, quickReports, snags, photos, fitout;
-  BackupPreview(this.folders, this.reports, this.items, this.quickReports, this.snags, this.photos,
-      this.fitout);
+  final int folders, reports, items, quickReports, snags, photos;
+  BackupPreview(this.folders, this.reports, this.items, this.quickReports, this.snags, this.photos);
 }
 
 /// Reads a backup zip (without changing anything) and says what is inside.
@@ -111,8 +105,7 @@ Future<BackupPreview> previewBackup(String path) async {
     }
     final p = _Parsed.from(j);
     final photos = arc.files.where((e) => e.isFile && e.name.startsWith('photos/')).length;
-    return BackupPreview(
-        p.folders.length, p.reports, p.items, p.quick.length, p.snags, photos, p.fitout.length);
+    return BackupPreview(p.folders.length, p.reports, p.items, p.quick.length, p.snags, photos);
   } on BackupError {
     rethrow;
   } catch (_) {
@@ -166,7 +159,7 @@ Future<String> applyBackup(String path, {required bool replace}) async {
       await Store.i.replaceData(dataFile);
       return 'Done. Everything was replaced with the backup: ${p.folders.length} folders, '
           '${p.reports} reports, ${p.items} items, ${p.quick.length} quick reports '
-          '(${p.snags} snags), ${p.fitout.length} fitout reports and $photosCopied photos.';
+          '(${p.snags} snags) and $photosCopied photos.';
     }
 
     var addedReports = 0, addedItems = 0, addedQuick = 0, addedSnags = 0;
@@ -199,6 +192,12 @@ Future<String> applyBackup(String path, {required bool replace}) async {
         }
       }
     }
+    for (final f in (raw['quickFolders'] as List? ?? [])) {
+      try {
+        final nf = QuickFolder.fromJson(Map<String, dynamic>.from(f));
+        if (!Store.i.quickFolders.any((e) => e.id == nf.id)) Store.i.quickFolders.add(nf);
+      } catch (_) {}
+    }
     for (final nq in p.quick) {
       final eq = Store.i.quickReports.where((q) => q.id == nq.id).firstOrNull;
       if (eq == null) {
@@ -214,21 +213,6 @@ Future<String> applyBackup(String path, {required bool replace}) async {
         }
       }
     }
-    var addedFitout = 0;
-    for (final nr in p.fitout) {
-      final er = Store.i.fitoutReports.where((r) => r.id == nr.id).firstOrNull;
-      if (er == null) {
-        Store.i.fitoutReports.add(nr);
-        addedFitout++;
-      } else {
-        for (final area in nr.folders) {
-          if (!er.folders.contains(area)) er.folders.add(area);
-        }
-        for (final ni in nr.items) {
-          if (!er.items.any((i) => i.id == ni.id)) er.items.add(ni);
-        }
-      }
-    }
     for (final l in ((raw['quickCategories'] ?? raw['quickLocations']) as List? ?? [])) {
       if (!Store.i.quickCategories.contains(l)) Store.i.quickCategories.add(l.toString());
     }
@@ -239,7 +223,7 @@ Future<String> applyBackup(String path, {required bool replace}) async {
     if (Store.i.company.isEmpty) Store.i.company = p.company;
     await Store.i.save();
     return 'Done. Merged in $addedReports reports, $addedItems items, $addedQuick quick reports '
-        '($addedSnags snags), $addedFitout fitout reports and $photosCopied photos. Nothing on this phone was removed.';
+        '($addedSnags snags) and $photosCopied photos. Nothing on this phone was removed.';
   } finally {
     try {
       if (await work.exists()) await work.delete(recursive: true);

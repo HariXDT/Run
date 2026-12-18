@@ -35,6 +35,13 @@ String quickTemplate(QuickSnag s, {bool bold = false}) {
   if (where.isNotEmpty) sb.writeln(b(where));
   if (s.location.trim().isNotEmpty) sb.writeln('${b('Location:')} ${s.location.trim()}');
   sb.writeln('${b('Status:')} ${s.closed ? 'Closed' : 'Open'}');
+  if (s.closed && s.closedDate != null) {
+    sb.writeln('${b('Closed on:')} ${fmtDT(s.closedDate!)}');
+  }
+  if (s.remarks.isNotEmpty) {
+    final r = s.remarks.last; // the latest one
+    sb.writeln('${b('Latest remark (${fmtDate(r.date)}):')} ${r.text}');
+  }
   sb.writeln('${b('Date:')} ${fmtDT(s.date)}');
   return sb.toString().trimRight();
 }
@@ -184,6 +191,34 @@ Future<File> _card(QuickSnag s, Directory outDir) async {
     paint(kv('Date:', fmtDT(s.date)), lines: 2),
   ];
 
+  // remarks (latest 5, newest first), closing date and the closing photo
+  final extras = <TextPainter>[];
+  if (s.closed && s.closedDate != null) {
+    extras.add(paint(kv('Closed on:', fmtDT(s.closedDate!)), lines: 2));
+  }
+  if (s.remarks.isNotEmpty) {
+    extras.add(paint(
+        const TextSpan(
+            text: 'Remarks',
+            style: TextStyle(color: black, fontSize: 34, fontWeight: FontWeight.bold)),
+        lines: 1));
+    for (final rm in s.remarks.reversed.take(5)) {
+      extras.add(paint(kv('${fmtDate(rm.date)}:', rm.text), lines: 3));
+    }
+  }
+  ui.Image? cimg;
+  final csrc = await _bytes(s.closePhoto);
+  if (csrc != null) {
+    final ccodec = await ui.instantiateImageCodec(csrc);
+    cimg = (await ccodec.getNextFrame()).image;
+  }
+  var cW = 0.0, cH = 0.0;
+  if (cimg != null) {
+    final k = math.min(innerW / cimg.width, 520 / cimg.height);
+    cW = cimg.width * k;
+    cH = cimg.height * k;
+  }
+
   const gap = 12.0;
   final h = m +
       (img != null ? photoH + 24 : 0) +
@@ -193,6 +228,8 @@ Future<File> _card(QuickSnag s, Directory outDir) async {
       16 +
       details.fold<double>(0, (a, t) => a + t.height) +
       (details.length - 1) * gap +
+      (extras.isEmpty ? 0 : 16 + extras.fold<double>(0, (a, t) => a + t.height) + extras.length * gap) +
+      (cimg != null ? 16 + cH : 0) +
       m;
 
   final rec = ui.PictureRecorder();
@@ -241,6 +278,26 @@ Future<File> _card(QuickSnag s, Directory outDir) async {
     t.paint(c, Offset(m, y));
     y += t.height + gap;
   }
+  if (extras.isNotEmpty) {
+    y += 4;
+    for (final t in extras) {
+      t.paint(c, Offset(m, y));
+      y += t.height + gap;
+    }
+  }
+  if (cimg != null) {
+    final dst = Rect.fromLTWH(m + (innerW - cW) / 2, y + 4, cW, cH);
+    c.save();
+    c.clipRRect(RRect.fromRectAndRadius(dst, const Radius.circular(14)));
+    c.drawImageRect(
+      cimg,
+      Rect.fromLTWH(0, 0, cimg.width.toDouble(), cimg.height.toDouble()),
+      dst,
+      Paint()..filterQuality = FilterQuality.high,
+    );
+    c.restore();
+    cimg.dispose();
+  }
 
   final out = await rec.endRecording().toImage(w.toInt(), h.ceil());
   final data = await out.toByteData(format: ui.ImageByteFormat.png);
@@ -280,7 +337,7 @@ Future<String> _quickSignature(QuickReport r, List<QuickSnag> snags, ExportOptio
         'c': r.created.toIso8601String(),
         's': snags.map((e) => e.toJson()).toList(),
       }),
-      snags.map((e) => e.photo),
+      [for (final e in snags) ...[e.photo, e.closePhoto]],
       o.quality,
     );
 
@@ -301,6 +358,9 @@ Future<bool> exportQuickExcel(QuickReport r, List<QuickSnag> snags, ExportOption
     'Location',
     'Photo',
     'Description',
+    'Remarks',
+    'Closed on',
+    'Closing Photo',
   ];
   final wb = xio.Workbook();
   final sh = wb.worksheets[0];
@@ -351,12 +411,17 @@ Future<bool> exportQuickExcel(QuickReport r, List<QuickSnag> snags, ExportOption
   sh.setColumnWidthInPixels(7, 140);
   sh.setColumnWidthInPixels(8, 165);
   sh.setColumnWidthInPixels(9, 300);
+  sh.setColumnWidthInPixels(10, 320);
+  sh.setColumnWidthInPixels(11, 125);
+  sh.setColumnWidthInPixels(12, 165);
 
   for (var i = 0; i < snags.length; i++) {
     final s = snags[i];
     final row = i + 2;
     sh.getRangeByIndex(row, 1, row, heads.length).cellStyle = cell;
-    sh.setRowHeightInPixels(row, rowPx.toDouble());
+    // taller rows when there are many remarks
+    final remarkLines = s.remarks.fold<int>(0, (a, rm) => a + 1 + (rm.text.length ~/ 45));
+    sh.setRowHeightInPixels(row, math.max(rowPx, remarkLines * 17 + 10).toDouble());
     sh.getRangeByIndex(row, 1).setNumber((i + 1).toDouble());
     sh.getRangeByIndex(row, 2).setText(fmtDT(s.date));
     final stat = sh.getRangeByIndex(row, 3);
@@ -367,6 +432,18 @@ Future<bool> exportQuickExcel(QuickReport r, List<QuickSnag> snags, ExportOption
     sh.getRangeByIndex(row, 6).setText(s.area);
     sh.getRangeByIndex(row, 7).setText(s.location);
     sh.getRangeByIndex(row, 9).setText(s.description);
+    sh.getRangeByIndex(row, 10).setText(
+        s.remarks.map((rm) => '${fmtDT(rm.date)}: ${rm.text}').join('\n'));
+    if (s.closedDate != null) sh.getRangeByIndex(row, 11).setText(fmtDT(s.closedDate!));
+    final cb = await exportPhotoBytes(s.closePhoto, o.quality);
+    if (cb != null) {
+      final cim = await decodeImageFromList(cb);
+      final ck = math.min(boxW / cim.width, boxH / cim.height);
+      final cpic = sh.pictures.addStream(row, 12, cb);
+      cpic.width = math.max(1, (cim.width * ck).round());
+      cpic.height = math.max(1, (cim.height * ck).round());
+      cim.dispose();
+    }
     final b = await exportPhotoBytes(s.photo, o.quality);
     if (b != null) {
       final im = await decodeImageFromList(b);
@@ -441,6 +518,7 @@ Future<bool> exportQuickPdf(QuickReport r, List<QuickSnag> snags, ExportOptions 
   for (var i = 0; i < snags.length; i++) {
     final s = snags[i];
     final b = await exportPhotoBytes(s.photo, o.quality);
+    final cb = await exportPhotoBytes(s.closePhoto, o.quality);
     body.add(pw.Padding(
       padding: const pw.EdgeInsets.only(bottom: 10),
       child: pw.Row(
@@ -468,13 +546,38 @@ Future<bool> exportQuickPdf(QuickReport r, List<QuickSnag> snags, ExportOptions 
                     child: pw.Text(whereLine(s), style: bold(10)),
                   ),
                 if (s.location.isNotEmpty) kv('Location:', s.location),
+                if (s.closed && s.closedDate != null) kv('Closed on:', fmtDT(s.closedDate!)),
                 kv('Date:', fmtDT(s.date)),
+                if (cb != null) ...[
+                  pw.SizedBox(height: 6),
+                  pw.Text('Closing photo', style: bold(9)),
+                  pw.SizedBox(height: 2),
+                  pw.SizedBox(
+                    height: 110,
+                    child: pw.Image(pw.MemoryImage(cb), fit: pw.BoxFit.contain),
+                  ),
+                ],
               ],
             ),
           ),
         ],
       ),
     ));
+    // remarks go below the snag, one line each, so a long history can run over pages
+    if (s.remarks.isNotEmpty) {
+      body.add(pw.Padding(
+        padding: const pw.EdgeInsets.only(left: 26, bottom: 2),
+        child: pw.Text('Remarks (${s.remarks.length})', style: bold(9)),
+      ));
+      for (final rm in s.remarks) {
+        body.add(pw.Padding(
+          padding: const pw.EdgeInsets.only(left: 26, bottom: 2),
+          child: pw.Text('${fmtDT(rm.date)}: ${rm.text}',
+              style: const pw.TextStyle(fontSize: 9)),
+        ));
+      }
+      body.add(pw.SizedBox(height: 8));
+    }
   }
   if (body.isEmpty) body.add(pw.Text('No snags in this report.'));
 

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'models.dart';
+import 'quick_close.dart';
 import 'quick_export.dart';
 import 'quick_settings.dart';
 import 'store.dart';
@@ -23,7 +24,12 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
   late final TextEditingController _tower;
   late final TextEditingController _area;
   late final TextEditingController _loc;
-  String _category = '';
+  List<String> _categories = [];
+  List<SnagRemark> _remarks = []; // oldest first
+  final TextEditingController _remarkInput = TextEditingController();
+  String? _closePhoto;
+  String? _savedClosePhoto;
+  DateTime? _closedDate;
   late final TextEditingController _desc;
   String? _photo;
   String? _savedPhoto; // the photo stored in the snag right now
@@ -44,7 +50,13 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
     _tower = TextEditingController(text: _snag?.tower ?? QuickSettings.i.lastTower);
     _area = TextEditingController(text: _snag?.area ?? QuickSettings.i.lastArea);
     _loc = TextEditingController(text: _snag?.location ?? '');
-    _category = _snag?.category ?? '';
+    _categories = List.of(_snag?.categories ?? []);
+    _remarks = [
+      for (final r in _snag?.remarks ?? <SnagRemark>[]) SnagRemark(date: r.date, text: r.text)
+    ];
+    _closePhoto = _snag?.closePhoto;
+    _savedClosePhoto = _snag?.closePhoto;
+    _closedDate = _snag?.closedDate;
     _desc = TextEditingController(text: _snag?.description ?? '');
     _photo = _snag?.photo;
     _savedPhoto = _snag?.photo;
@@ -55,7 +67,7 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
-    if (QuickSettings.i.autoSave && _dirty && _applyToModel()) {
+    if (QuickSettings.i.autoSave && _dirty && _applyToModel(commitDraft: true)) {
       QuickSettings.i.remember(_tower.text, _area.text);
       unawaited(Store.i.save());
       unawaited(QuickSettings.i.save());
@@ -64,6 +76,7 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
     _area.dispose();
     _loc.dispose();
     _desc.dispose();
+    _remarkInput.dispose();
     super.dispose();
   }
 
@@ -80,22 +93,28 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
       _photo != null ||
       _desc.text.trim().isNotEmpty ||
       _loc.text.trim().isNotEmpty ||
-      _category.isNotEmpty;
+      _categories.isNotEmpty ||
+      _remarks.isNotEmpty ||
+      _remarkInput.text.trim().isNotEmpty;
 
   /// Copies the form into the snag (creating it the first time there is content).
-  bool _applyToModel() {
+  bool _applyToModel({bool commitDraft = false}) {
+    if (commitDraft) _commitDraft();
     if (_snag == null) {
       if (!_hasContent) return false;
       _snag = QuickSnag(id: Store.i.newId(), date: DateTime.now());
       widget.report.snags.insert(0, _snag!);
     }
     _snag!
-      ..category = _category
+      ..categories = List.of(_categories)
       ..tower = _tower.text.trim()
       ..area = _area.text.trim()
       ..location = _loc.text.trim()
       ..description = _desc.text.trim()
       ..closed = _closed
+      ..closedDate = _closedDate
+      ..closePhoto = _closePhoto
+      ..remarks = [for (final r in _remarks) SnagRemark(date: r.date, text: r.text)]
       ..photo = _photo;
     return true;
   }
@@ -111,20 +130,127 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
     if (_saved) setState(() => _saved = false);
   }
 
-  Future<void> _flush() async {
+  Future<void> _flush({bool commitDraft = false}) async {
     _timer?.cancel();
     if (!_dirty) return;
     _dirty = false;
-    if (_applyToModel()) {
+    if (_applyToModel(commitDraft: commitDraft)) {
       QuickSettings.i.remember(_tower.text, _area.text);
       await Store.i.save();
       unawaited(QuickSettings.i.save());
       // a replaced photo is removed only once the new one is saved
       if (_savedPhoto != null && _savedPhoto != _photo) Store.i.deletePhotoFile(_savedPhoto);
       _savedPhoto = _photo;
+      if (_savedClosePhoto != null && _savedClosePhoto != _closePhoto) {
+        Store.i.deletePhotoFile(_savedClosePhoto);
+      }
+      _savedClosePhoto = _closePhoto;
       _pending.clear();
     }
     if (mounted) setState(() => _saved = true);
+  }
+
+  /// Typed remark text that was not added with the + button yet.
+  void _commitDraft() {
+    final t = _remarkInput.text.trim();
+    if (t.isNotEmpty) {
+      _remarks.add(SnagRemark(date: DateTime.now(), text: t));
+      _remarkInput.clear();
+    }
+  }
+
+  void _addRemark() {
+    if (_remarkInput.text.trim().isEmpty) return;
+    setState(_commitDraft);
+    _changed();
+  }
+
+  Future<void> _remarkMenu(int i) async {
+    final act = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+                leading: const Icon(Icons.edit_outlined),
+                title: const Text('Edit remark'),
+                onTap: () => Navigator.pop(ctx, 'edit')),
+            ListTile(
+                leading: const Icon(Icons.delete_outline, color: Colors.red),
+                title: const Text('Delete remark', style: TextStyle(color: Colors.red)),
+                onTap: () => Navigator.pop(ctx, 'delete')),
+          ],
+        ),
+      ),
+    );
+    if (act == null || !mounted) return;
+    if (act == 'edit') {
+      final t = await askText(context, 'Edit remark', initial: _remarks[i].text);
+      if (t == null || t.trim().isEmpty || !mounted) return;
+      setState(() => _remarks[i].text = t.trim()); // keeps the date it was first added
+      _changed();
+    } else if (await confirm(context, 'Delete this remark?')) {
+      setState(() => _remarks.removeAt(i));
+      _changed();
+    }
+  }
+
+  /// Open <-> Closed. Closing offers a photo, which can be skipped.
+  Future<void> _setStatus(bool closed) async {
+    if (closed == _closed) return;
+    if (closed) {
+      final r = await askClosingPhoto(context);
+      if (!r.ok || !mounted) return;
+      setState(() {
+        _closed = true;
+        _closedDate = DateTime.now();
+        if (r.photo != null) {
+          _closePhoto = r.photo;
+          _pending.add(r.photo!);
+        }
+      });
+    } else {
+      if (_closePhoto != null || _closedDate != null) {
+        final ok = await confirm(context, 'Reopen this snag?',
+            body: 'The closing photo and date will be cleared.');
+        if (!ok || !mounted) return;
+      }
+      final old = _closePhoto;
+      setState(() {
+        _closed = false;
+        _closePhoto = null;
+        _closedDate = null;
+      });
+      if (old != null && _pending.contains(old)) {
+        Store.i.deletePhotoFile(old);
+        _pending.remove(old);
+      }
+    }
+    _changed();
+  }
+
+  Future<void> _pickClosePhoto(bool camera) async {
+    final names = await Store.i.pickPhotos(camera: camera);
+    if (names.isEmpty || !mounted) return;
+    final old = _closePhoto;
+    setState(() => _closePhoto = names.first);
+    _pending.add(names.first);
+    if (old != null && _pending.contains(old)) {
+      Store.i.deletePhotoFile(old);
+      _pending.remove(old);
+    }
+    _changed();
+  }
+
+  void _removeClosePhoto() {
+    final old = _closePhoto;
+    setState(() => _closePhoto = null);
+    if (old != null && _pending.contains(old)) {
+      Store.i.deletePhotoFile(old);
+      _pending.remove(old);
+    }
+    _changed();
   }
 
   Future<void> _pick(bool camera) async {
@@ -142,7 +268,7 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
   }
 
   Future<void> _share() async {
-    await _flush();
+    await _flush(commitDraft: true);
     if (_snag == null) {
       _toast('Add a photo or a description first');
       return;
@@ -160,17 +286,22 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
 
   /// Saved already - clear the form for the next snag (tower and area stay).
   Future<void> _next() async {
-    await _flush();
+    await _flush(commitDraft: true);
     if (!mounted) return;
     setState(() {
       _snag = null;
       _photo = null;
       _savedPhoto = null;
       _closed = false;
-      _category = '';
+      _categories = [];
+      _remarks = [];
+      _closePhoto = null;
+      _savedClosePhoto = null;
+      _closedDate = null;
       _dirty = false;
       _loc.clear();
       _desc.clear();
+      _remarkInput.clear();
     });
     _toast('Saved - add the next one');
   }
@@ -180,6 +311,7 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
     _timer?.cancel();
     _dirty = false;
     Store.i.deletePhotoFile(_photo);
+    Store.i.deletePhotoFile(_closePhoto);
     if (_snag != null) widget.report.snags.remove(_snag);
     _snag = null;
     await Store.i.save();
@@ -187,7 +319,7 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
   }
 
   Future<void> _done() async {
-    await _flush();
+    await _flush(commitDraft: true);
     if (mounted) Navigator.pop(context);
   }
 
@@ -286,7 +418,7 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
     required List<String> items,
     required String Function(String) label,
     required bool Function(String) isSelected,
-    required void Function(String? value) onPick,
+    required void Function(String value, bool selected) onToggle,
     required String addTitle,
     required String addHint,
     required String removeTitle,
@@ -308,7 +440,7 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
               label: Text(label(p)),
               selected: isSelected(p),
               onSelected: (v) {
-                setState(() => onPick(v ? p : null));
+                setState(() => onToggle(p, v));
                 _changed();
               },
             ),
@@ -324,7 +456,7 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
               await Store.i.save();
             }
             if (!mounted) return;
-            setState(() => onPick(v));
+            setState(() => onToggle(v, true));
             _changed();
           },
         ),
@@ -335,8 +467,11 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
   Widget _categoryChips() => _presetChips(
         items: Store.i.quickCategories,
         label: (p) => p,
-        isSelected: (p) => _category.toLowerCase() == p.toLowerCase(),
-        onPick: (v) => _category = v ?? '',
+        isSelected: (p) => _categories.any((c) => c.toLowerCase() == p.toLowerCase()),
+        onToggle: (p, sel) {
+          _categories.removeWhere((c) => c.toLowerCase() == p.toLowerCase());
+          if (sel) _categories.add(p);
+        },
         addTitle: 'New category',
         addHint: 'e.g. Parking',
         removeTitle: 'Remove "{}" from the categories?',
@@ -346,7 +481,7 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
         items: Store.i.quickTowers,
         label: towerLabel,
         isSelected: (p) => _tower.text.trim().toLowerCase() == p.toLowerCase(),
-        onPick: (v) => _tower.text = v ?? '',
+        onToggle: (p, sel) => _tower.text = sel ? p : '',
         addTitle: 'New tower',
         addHint: 'e.g. A  (shown as Tower A)',
         removeTitle: 'Remove "{}" from the towers?',
@@ -406,7 +541,7 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
           _categoryChips(),
           const Padding(
             padding: EdgeInsets.only(top: 6),
-            child: Text('Long-press a category to remove it',
+            child: Text('Tap one or more categories. Long-press one to remove it from the list.',
                 style: TextStyle(fontSize: 12, color: Colors.grey)),
           ),
           _section('WHERE? (BUILDING AND FLOOR)'),
@@ -466,12 +601,88 @@ class _QuickSnagEditScreenState extends State<QuickSnagEditScreen> with WidgetsB
                     value: true, label: Text('Closed'), icon: Icon(Icons.check_circle_outline)),
               ],
               selected: {_closed},
-              onSelectionChanged: (v) {
-                setState(() => _closed = v.first);
-                _changed();
-              },
+              onSelectionChanged: (v) => _setStatus(v.first),
             ),
           ),
+          if (_closed) ...[
+            _section('CLOSING PHOTO (OPTIONAL)'),
+            Text('Closed on ${fmtDT(_closedDate ?? DateTime.now())}',
+                style: TextStyle(color: Theme.of(context).hintColor)),
+            const SizedBox(height: 8),
+            if (_closePhoto != null)
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Image.file(File(Store.i.photoPath(_closePhoto!)),
+                    height: 180, width: double.infinity, fit: BoxFit.cover, cacheWidth: 700),
+              ),
+            if (_closePhoto != null) const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [
+                OutlinedButton.icon(
+                    onPressed: () => _pickClosePhoto(true),
+                    icon: const Icon(Icons.photo_camera),
+                    label: Text(_closePhoto == null ? 'Camera' : 'Retake')),
+                OutlinedButton.icon(
+                    onPressed: () => _pickClosePhoto(false),
+                    icon: const Icon(Icons.photo_library),
+                    label: const Text('Gallery')),
+                if (_closePhoto != null)
+                  TextButton.icon(
+                      onPressed: _removeClosePhoto,
+                      icon: const Icon(Icons.delete_outline),
+                      label: const Text('Remove photo')),
+              ],
+            ),
+          ],
+          _section('REMARKS (${_remarks.length})'),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _remarkInput,
+                  minLines: 1,
+                  maxLines: 3,
+                  textCapitalization: TextCapitalization.sentences,
+                  onChanged: (_) {
+                    _dirty = true;
+                    if (_saved) setState(() => _saved = false);
+                  },
+                  decoration: const InputDecoration(
+                      labelText: "Add today's remark", border: OutlineInputBorder()),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: IconButton.filled(
+                    tooltip: 'Add remark', onPressed: _addRemark, icon: const Icon(Icons.add)),
+              ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 6, bottom: 4),
+            child: Text(
+              _remarks.isEmpty
+                  ? 'Add a remark each day. Every one is saved with its date and time.'
+                  : 'Newest first. Tap ⋮ to edit or delete a remark.',
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+          ),
+          for (var i = _remarks.length - 1; i >= 0; i--)
+            Card(
+              margin: const EdgeInsets.only(top: 6),
+              child: ListTile(
+                dense: true,
+                leading: const Icon(Icons.notes),
+                title: Text(_remarks[i].text),
+                subtitle: Text(fmtDT(_remarks[i].date)),
+                trailing: IconButton(
+                    icon: const Icon(Icons.more_vert), onPressed: () => _remarkMenu(i)),
+                onLongPress: () => _remarkMenu(i),
+              ),
+            ),
         ],
       ),
       bottomNavigationBar: SafeArea(

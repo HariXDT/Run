@@ -39,8 +39,7 @@ Future<bool> confirm(BuildContext context, String title, {String? body}) async {
 class StatusBadge extends StatelessWidget {
   final bool closed;
   final bool small;
-  final bool fitout; // PENDING / DONE instead of OPEN / CLOSED
-  const StatusBadge({super.key, required this.closed, this.small = true, this.fitout = false});
+  const StatusBadge({super.key, required this.closed, this.small = true});
 
   @override
   Widget build(BuildContext context) {
@@ -51,7 +50,7 @@ class StatusBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(small ? 4 : 6),
       ),
       child: Text(
-        fitout ? (closed ? 'DONE' : 'PENDING') : (closed ? 'CLOSED' : 'OPEN'),
+        closed ? 'CLOSED' : 'OPEN',
         style: TextStyle(
           color: Colors.white,
           fontSize: small ? 10 : 12,

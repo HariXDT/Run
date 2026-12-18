@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'models.dart';
 import 'photo_tools.dart';
+import 'quick_close.dart';
 import 'quick_export.dart';
 import 'quick_settings.dart';
 import 'quick_snag_edit.dart';
@@ -63,7 +64,7 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
         if (_status == 'Open' && s.closed) return false;
         if (_status == 'Closed' && !s.closed) return false;
         if (_catFilter != null &&
-            s.category.trim().toLowerCase() != _catFilter!.toLowerCase()) {
+            !s.categories.any((c) => c.trim().toLowerCase() == _catFilter!.toLowerCase())) {
           return false;
         }
         return true;
@@ -78,10 +79,13 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
     final counts = <String, int>{};
     final names = <String, String>{}; // lowercase -> display
     for (final s in r.snags) {
-      final n = s.category.trim();
-      if (n.isEmpty) continue;
-      names.putIfAbsent(n.toLowerCase(), () => n);
-      counts[n.toLowerCase()] = (counts[n.toLowerCase()] ?? 0) + 1;
+      // a snag with two categories is counted under both
+      for (final c in s.categories) {
+        final n = c.trim();
+        if (n.isEmpty) continue;
+        names.putIfAbsent(n.toLowerCase(), () => n);
+        counts[n.toLowerCase()] = (counts[n.toLowerCase()] ?? 0) + 1;
+      }
     }
     final out = <String, int>{};
     for (final p in Store.i.quickCategories) {
@@ -138,6 +142,31 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// Open <-> Closed from the list. Closing offers a photo, which can be skipped.
+  Future<void> _toggleStatus(QuickSnag s) async {
+    if (!s.closed) {
+      final c = await askClosingPhoto(context);
+      if (!c.ok || !mounted) return;
+      s.closed = true;
+      s.closedDate = DateTime.now();
+      if (c.photo != null) {
+        Store.i.deletePhotoFile(s.closePhoto);
+        s.closePhoto = c.photo;
+      }
+    } else {
+      if (s.closePhoto != null || s.closedDate != null) {
+        final ok = await confirm(context, 'Reopen this snag?',
+            body: 'The closing photo and date will be cleared.');
+        if (!ok) return;
+      }
+      Store.i.deletePhotoFile(s.closePhoto);
+      s.closed = false;
+      s.closePhoto = null;
+      s.closedDate = null;
+    }
+    await Store.i.save();
   }
 
   Future<void> _edit(QuickSnag? s) async {
@@ -238,6 +267,21 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
                         ),
                       ],
                     ),
+                    if (s.remarks.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.notes, size: 14),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                  '${s.remarks.length} remark${s.remarks.length == 1 ? '' : 's'}  •  last ${fmtDate(s.remarks.last.date)}',
+                                  style: const TextStyle(fontSize: 12)),
+                            ),
+                          ],
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -257,13 +301,13 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
                         if (mounted) setState(() => _busy = false);
                       }
                     } else if (v == 'status') {
-                      s.closed = !s.closed;
-                      await Store.i.save();
+                      await _toggleStatus(s);
                     } else if (v == 'edit') {
                       await _edit(s);
                     } else if (v == 'delete') {
                       if (await confirm(context, 'Delete this snag?')) {
                         Store.i.deletePhotoFile(s.photo);
+                        Store.i.deletePhotoFile(s.closePhoto);
                         r.snags.remove(s);
                         await Store.i.save();
                       }
@@ -360,7 +404,11 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500)),
                   Text(
-                    [if (s.location.isNotEmpty) s.location, fmtDate(s.date)].join('  •  '),
+                    [
+                      if (s.location.isNotEmpty) s.location,
+                      fmtDate(s.date),
+                      if (s.remarks.isNotEmpty) '${s.remarks.length} remarks',
+                    ].join('  •  '),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(color: Theme.of(context).hintColor, fontSize: 11),

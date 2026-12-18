@@ -120,7 +120,7 @@ class _BackupScreenState extends State<BackupScreen> {
           title: const Text('Import this backup?'),
           content: Text(
             'The backup has ${pv.folders} folders, ${pv.reports} reports, ${pv.items} items, '
-            '${pv.quickReports} quick reports (${pv.snags} snags), ${pv.fitout} fitout reports and ${pv.photos} photos.\n\n'
+            '${pv.quickReports} quick reports (${pv.snags} snags) and ${pv.photos} photos.\n\n'
             'Merge: adds the backup to what is already on this phone. Nothing is removed.\n\n'
             'Replace: this phone will have exactly what is in the backup.\n\n'
             'A safety copy of the current data is saved in HitAndRun/Exports first.',

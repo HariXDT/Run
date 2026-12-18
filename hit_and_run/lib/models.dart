@@ -149,51 +149,106 @@ class Folder {
 }
 
 /// One snag captured in Quick snag (technician mode).
+/// One daily remark on a quick snag, stamped with the moment it was added.
+class SnagRemark {
+  DateTime date;
+  String text;
+  SnagRemark({required this.date, required this.text});
+
+  Map<String, dynamic> toJson() => {'date': date.toIso8601String(), 'text': text};
+
+  factory SnagRemark.fromJson(Map<String, dynamic> j) =>
+      SnagRemark(date: DateTime.parse(j['date']), text: (j['text'] ?? '').toString());
+}
+
 class QuickSnag {
   String id;
   DateTime date;
-  String category; // type of snag, e.g. NTA / House Keeping / Lobby
+  List<String> categories; // e.g. NTA, Lobby (a snag can have several)
   String tower; // building, e.g. A or Tower A
   String area; // floor / area inside the tower
   String location; // the exact spot, e.g. Flat 704 bathroom
   String description;
   String? photo; // file name inside the photos folder
   bool closed; // false = Open, true = Closed
+  String? closePhoto; // optional photo taken when the snag was closed
+  DateTime? closedDate;
+  List<SnagRemark> remarks; // daily remarks, oldest first
 
   QuickSnag({
     required this.id,
     required this.date,
-    this.category = '',
+    List<String>? categories,
     this.tower = '',
     this.area = '',
     this.location = '',
     this.description = '',
     this.photo,
     this.closed = false,
-  });
+    this.closePhoto,
+    this.closedDate,
+    List<SnagRemark>? remarks,
+  })  : categories = categories ?? [],
+        remarks = remarks ?? [];
+
+  /// "NTA, Lobby" - the categories as one line of text.
+  String get category => categories.join(', ');
 
   Map<String, dynamic> toJson() => {
         'id': id,
         'date': date.toIso8601String(),
-        'category': category,
+        'categories': categories,
         'tower': tower,
         'area': area,
         'location': location,
         'description': description,
         'photo': photo,
         'closed': closed,
+        'closePhoto': closePhoto,
+        'closedDate': closedDate?.toIso8601String(),
+        'remarks': remarks.map((e) => e.toJson()).toList(),
       };
 
-  factory QuickSnag.fromJson(Map<String, dynamic> j) => QuickSnag(
+  factory QuickSnag.fromJson(Map<String, dynamic> j) {
+    // older versions kept a single "category" text
+    final cats = j['categories'] is List
+        ? List<String>.from(j['categories'])
+        : ((j['category'] ?? '').toString().trim().isEmpty
+            ? <String>[]
+            : [(j['category']).toString().trim()]);
+    return QuickSnag(
+      id: j['id'],
+      date: DateTime.parse(j['date']),
+      categories: cats,
+      tower: j['tower'] ?? '',
+      area: j['area'] ?? '',
+      location: j['location'] ?? '',
+      description: j['description'] ?? '',
+      photo: j['photo'],
+      closed: j['closed'] == true,
+      closePhoto: j['closePhoto'],
+      closedDate: j['closedDate'] == null ? null : DateTime.parse(j['closedDate']),
+      remarks: (j['remarks'] as List? ?? [])
+          .map((e) => SnagRemark.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+    );
+  }
+}
+
+/// A folder that groups quick reports (one level).
+class QuickFolder {
+  String id;
+  String name;
+  DateTime created;
+  QuickFolder({required this.id, required this.name, required this.created});
+
+  Map<String, dynamic> toJson() =>
+      {'id': id, 'name': name, 'created': created.toIso8601String()};
+
+  factory QuickFolder.fromJson(Map<String, dynamic> j) => QuickFolder(
         id: j['id'],
-        date: DateTime.parse(j['date']),
-        category: j['category'] ?? '',
-        tower: j['tower'] ?? '',
-        area: j['area'] ?? '',
-        location: j['location'] ?? '',
-        description: j['description'] ?? '',
-        photo: j['photo'],
-        closed: j['closed'] == true,
+        name: (j['name'] ?? '').toString(),
+        created: DateTime.parse(j['created']),
       );
 }
 
@@ -202,12 +257,14 @@ class QuickReport {
   String id;
   String title;
   DateTime created;
+  String folderId; // '' = not in a folder
   List<QuickSnag> snags;
 
   QuickReport({
     required this.id,
     required this.title,
     required this.created,
+    this.folderId = '',
     List<QuickSnag>? snags,
   }) : snags = snags ?? [];
 
@@ -215,6 +272,7 @@ class QuickReport {
         'id': id,
         'title': title,
         'created': created.toIso8601String(),
+        'folderId': folderId,
         'snags': snags.map((e) => e.toJson()).toList(),
       };
 
@@ -222,6 +280,7 @@ class QuickReport {
         id: j['id'],
         title: j['title'],
         created: DateTime.parse(j['created']),
+        folderId: (j['folderId'] ?? '').toString(),
         snags: (j['snags'] as List? ?? [])
             .map((e) => QuickSnag.fromJson(Map<String, dynamic>.from(e)))
             .toList(),

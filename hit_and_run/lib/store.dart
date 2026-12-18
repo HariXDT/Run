@@ -25,8 +25,7 @@ class Store extends ChangeNotifier {
   bool external = false; // true = the HitAndRun folder copy is active
   List<Folder> folders = [];
   List<QuickReport> quickReports = [];
-  // Fitout reports: same layout as the snag list, but with BEFORE and AFTER photos
-  List<Report> fitoutReports = [];
+  List<QuickFolder> quickFolders = []; // folders that group quick reports
   // one-tap category presets for Quick snag (editable, saved with the data)
   List<String> quickCategories = ['NTA', 'House Keeping', 'Lobby'];
   // one-tap tower presets, added and removed by you (empty until you add some)
@@ -121,9 +120,6 @@ class Store extends ChangeNotifier {
       }
       for (final q in (j['quick'] as List? ?? [])) {
         n += ((q as Map)['snags'] as List? ?? []).length + 1;
-      }
-      for (final r in (j['fitout'] as List? ?? [])) {
-        n += ((r as Map)['items'] as List? ?? []).length + 1;
       }
       return n;
     } catch (_) {
@@ -233,7 +229,7 @@ class Store extends ChangeNotifier {
     if (blockedByPermission) return false;
     folders = [];
     quickReports = [];
-    fitoutReports = [];
+    quickFolders = [];
     company = '';
     await _load();
     notifyListeners();
@@ -244,7 +240,7 @@ class Store extends ChangeNotifier {
   Future<void> reload() async {
     folders = [];
     quickReports = [];
-    fitoutReports = [];
+    quickFolders = [];
     company = '';
     await _load();
     notifyListeners();
@@ -274,12 +270,12 @@ class Store extends ChangeNotifier {
   void migrateQuick() {
     for (final q in quickReports) {
       for (final sn in q.snags) {
-        if (sn.category.isEmpty && sn.location.trim().isNotEmpty) {
+        if (sn.categories.isEmpty && sn.location.trim().isNotEmpty) {
           final hit = quickCategories
               .where((c) => c.toLowerCase() == sn.location.trim().toLowerCase())
               .firstOrNull;
           if (hit != null) {
-            sn.category = hit;
+            sn.categories = [hit];
             sn.location = '';
           }
         }
@@ -341,7 +337,7 @@ class Store extends ChangeNotifier {
     } catch (_) {}
 
     quickReports = parse<QuickReport>(j['quick'], QuickReport.fromJson);
-    fitoutReports = parse<Report>(j['fitout'], Report.fromJson);
+    quickFolders = parse<QuickFolder>(j['quickFolders'], QuickFolder.fromJson);
     migrateQuick();
     if (j['folders'] != null) {
       folders = parse<Folder>(j['folders'], Folder.fromJson);
@@ -373,7 +369,7 @@ class Store extends ChangeNotifier {
       'company': company,
       'folders': folders.map((e) => e.toJson()).toList(),
       'quick': quickReports.map((e) => e.toJson()).toList(),
-      'fitout': fitoutReports.map((e) => e.toJson()).toList(),
+      'quickFolders': quickFolders.map((e) => e.toJson()).toList(),
       'quickCategories': quickCategories,
       'quickTowers': quickTowers,
     });
@@ -447,12 +443,7 @@ class Store extends ChangeNotifier {
     for (final q in quickReports) {
       for (final sn in q.snags) {
         if (sn.photo != null) used.add(sn.photo!);
-      }
-    }
-    for (final fr in fitoutReports) {
-      for (final it in fr.items) {
-        used.addAll(it.photos);
-        if (it.desnagPhoto != null) used.add(it.desnagPhoto!);
+        if (sn.closePhoto != null) used.add(sn.closePhoto!);
       }
     }
     final photos = Directory('${dir.path}/photos');
