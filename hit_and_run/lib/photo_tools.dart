@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
@@ -21,7 +23,7 @@ extension PhotoQualityInfo on PhotoQuality {
       };
 
   String get hint => switch (this) {
-        PhotoQuality.original => 'Photos exactly as taken. Biggest file.',
+        PhotoQuality.original => 'Full size, best quality. Biggest file.',
         PhotoQuality.high => 'Sharp on screen and print. About 2-3x smaller.',
         PhotoQuality.medium => 'Good for sharing on WhatsApp or email. About 5x smaller.',
         PhotoQuality.low => 'Smallest file, photos still readable. About 10x smaller.',
@@ -36,7 +38,7 @@ extension PhotoQualityInfo on PhotoQuality {
       };
 
   int get jpeg => switch (this) {
-        PhotoQuality.original => 100,
+        PhotoQuality.original => 95,
         PhotoQuality.high => 82,
         PhotoQuality.medium => 70,
         PhotoQuality.low => 58,
@@ -52,23 +54,40 @@ class ExportOptions {
   const ExportOptions(this.quality, {this.saveAs = false});
 }
 
-/// Photo bytes for an export, shrunk to the chosen quality (JPEG).
+/// Photo bytes for an export, as an upright JPEG whose longest side is at most
+/// the chosen size. The size reported by the picture is always its real size, so
+/// Excel and PDF can fit it into its cell exactly.
 Future<Uint8List?> exportPhotoBytes(String? name, PhotoQuality q) async {
   if (name == null) return null;
   final f = File(Store.i.photoPath(name));
   if (!await f.exists()) return null;
-  if (q == PhotoQuality.original) return f.readAsBytes();
+  final src = await f.readAsBytes();
   try {
-    final r = await FlutterImageCompress.compressWithFile(
-      f.path,
-      minWidth: q.edge,
-      minHeight: q.edge,
-      quality: q.jpeg,
-      format: CompressFormat.jpeg,
-    );
-    if (r != null && r.isNotEmpty) return r;
+    // decode (turns the photo upright) and shrink it
+    var codec = await ui.instantiateImageCodec(src);
+    var img = (await codec.getNextFrame()).image;
+    if (q.edge > 0 && math.max(img.width, img.height) > q.edge) {
+      final wide = img.width >= img.height;
+      img.dispose();
+      codec = await ui.instantiateImageCodec(src,
+          targetWidth: wide ? q.edge : null, targetHeight: wide ? null : q.edge);
+      img = (await codec.getNextFrame()).image;
+    }
+    final w = img.width, h = img.height;
+    final png = await img.toByteData(format: ui.ImageByteFormat.png);
+    img.dispose();
+    if (png != null) {
+      final jpg = await FlutterImageCompress.compressWithList(
+        png.buffer.asUint8List(),
+        minWidth: w,
+        minHeight: h,
+        quality: q.jpeg,
+        format: CompressFormat.jpeg,
+      );
+      if (jpg.isNotEmpty) return jpg;
+    }
   } catch (_) {}
-  return f.readAsBytes(); // if shrinking is not possible, use the photo as it is
+  return src; // if anything fails, use the photo as it is
 }
 
 /// Asks how to export: photo quality, then Share or Save to Drive / folder.
@@ -164,7 +183,7 @@ Future<String> exportSignature(String json, Iterable<String?> photos, PhotoQuali
     }
   }
 
-  add('v2|${q.name}|');
+  add('v3|${q.name}|'); // bump this number whenever the Excel/PDF layout changes
   add(json);
   for (final n in photos) {
     if (n == null) continue;

@@ -419,9 +419,7 @@ Future<bool> exportQuickExcel(QuickReport r, List<QuickSnag> snags, ExportOption
     final s = snags[i];
     final row = i + 2;
     sh.getRangeByIndex(row, 1, row, heads.length).cellStyle = cell;
-    // taller rows when there are many remarks
-    final remarkLines = s.remarks.fold<int>(0, (a, rm) => a + 1 + (rm.text.length ~/ 45));
-    sh.setRowHeightInPixels(row, math.max(rowPx, remarkLines * 17 + 10).toDouble());
+    sh.setRowHeightInPixels(row, rowPx.toDouble()); // same fixed row as the main snag Excel
     sh.getRangeByIndex(row, 1).setNumber((i + 1).toDouble());
     sh.getRangeByIndex(row, 2).setText(fmtDT(s.date));
     final stat = sh.getRangeByIndex(row, 3);
@@ -432,8 +430,17 @@ Future<bool> exportQuickExcel(QuickReport r, List<QuickSnag> snags, ExportOption
     sh.getRangeByIndex(row, 6).setText(s.area);
     sh.getRangeByIndex(row, 7).setText(s.location);
     sh.getRangeByIndex(row, 9).setText(s.description);
-    sh.getRangeByIndex(row, 10).setText(
-        s.remarks.map((rm) => '${fmtDT(rm.date)}: ${rm.text}').join('\n'));
+    // the row stays one fixed height, so long histories show their latest remarks here
+    // and the full list is on the "Remarks" sheet
+    const maxShown = 6;
+    final shown = s.remarks.length > maxShown
+        ? s.remarks.sublist(s.remarks.length - maxShown)
+        : s.remarks;
+    sh.getRangeByIndex(row, 10).setText([
+      if (s.remarks.length > maxShown)
+        '(${s.remarks.length - maxShown} earlier remarks are on the Remarks sheet)',
+      ...shown.map((rm) => '${fmtDT(rm.date)}: ${rm.text}'),
+    ].join('\n'));
     if (s.closedDate != null) sh.getRangeByIndex(row, 11).setText(fmtDT(s.closedDate!));
     final cb = await exportPhotoBytes(s.closePhoto, o.quality);
     if (cb != null) {
@@ -458,6 +465,40 @@ Future<bool> exportQuickExcel(QuickReport r, List<QuickSnag> snags, ExportOption
   sh.pageSetup.isFitToPage = true;
   sh.pageSetup.fitToPagesWide = 1;
   sh.pageSetup.fitToPagesTall = 0;
+
+  // second sheet: every remark on its own row, nothing cut off
+  if (snags.any((e) => e.remarks.isNotEmpty)) {
+    final rs = wb.worksheets.addWithName('Remarks');
+    const rHeads = ['Sr No', 'Snag', 'Date & time', 'Remark'];
+    for (var c = 0; c < rHeads.length; c++) {
+      final rg = rs.getRangeByIndex(1, c + 1);
+      rg.setText(rHeads[c]);
+      rg.cellStyle = hdr;
+    }
+    rs.setRowHeightInPixels(1, 32);
+    rs.setColumnWidthInPixels(1, 50);
+    rs.setColumnWidthInPixels(2, 280);
+    rs.setColumnWidthInPixels(3, 140);
+    rs.setColumnWidthInPixels(4, 520);
+    var rr = 2;
+    for (var i = 0; i < snags.length; i++) {
+      for (final rm in snags[i].remarks) {
+        rs.getRangeByIndex(rr, 1, rr, 4).cellStyle = cell;
+        rs.getRangeByIndex(rr, 1).setNumber((i + 1).toDouble());
+        rs.getRangeByIndex(rr, 2).setText(snags[i].description);
+        rs.getRangeByIndex(rr, 3).setText(fmtDT(rm.date));
+        rs.getRangeByIndex(rr, 4).setText(rm.text);
+        final lines = math.max(
+            1, math.max((rm.text.length / 70).ceil(), (snags[i].description.length / 38).ceil()));
+        rs.setRowHeightInPixels(rr, math.max(26, lines * 19 + 6).toDouble());
+        rr++;
+      }
+    }
+    rs.pageSetup.orientation = xio.ExcelPageOrientation.landscape;
+    rs.pageSetup.isFitToPage = true;
+    rs.pageSetup.fitToPagesWide = 1;
+    rs.pageSetup.fitToPagesTall = 0;
+  }
 
   final data = wb.saveAsStream();
   wb.dispose();
