@@ -192,6 +192,12 @@ Future<String> applyBackup(String path, {required bool replace}) async {
         }
       }
     }
+    for (final nj in (raw['notes'] as List? ?? [])) {
+      try {
+        final nn = NoteItem.fromJson(Map<String, dynamic>.from(nj));
+        if (!Store.i.notes.any((e) => e.id == nn.id)) Store.i.notes.add(nn);
+      } catch (_) {}
+    }
     for (final f in (raw['quickFolders'] as List? ?? [])) {
       try {
         final nf = QuickFolder.fromJson(Map<String, dynamic>.from(f));

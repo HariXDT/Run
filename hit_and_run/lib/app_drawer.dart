@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'notes_screen.dart';
 import 'quick_snag.dart';
 import 'settings_screen.dart';
 
@@ -41,6 +42,16 @@ class AppDrawer extends StatelessWidget {
                 Navigator.pop(context);
                 Navigator.push(
                     context, MaterialPageRoute(builder: (_) => const QuickSnagScreen()));
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.sticky_note_2_outlined),
+              title: const Text('Notes'),
+              subtitle: const Text('A simple notepad and to-do list'),
+              onTap: () {
+                Navigator.pop(context);
+                Navigator.push(
+                    context, MaterialPageRoute(builder: (_) => const NotesScreen()));
               },
             ),
             ListTile(

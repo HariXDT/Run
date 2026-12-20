@@ -461,6 +461,9 @@ Future<bool> exportQuickExcel(QuickReport r, List<QuickSnag> snags, ExportOption
       im.dispose();
     }
   }
+  // One empty spare row under the data: the Excel library otherwise reads the wrong row
+  // size for the last row and shrinks that row's photo to a thin strip.
+  sh.setRowHeightInPixels(snags.length + 2, 20);
   sh.pageSetup.orientation = xio.ExcelPageOrientation.landscape;
   sh.pageSetup.isFitToPage = true;
   sh.pageSetup.fitToPagesWide = 1;
@@ -514,7 +517,7 @@ Future<bool> exportQuickPdf(QuickReport r, List<QuickSnag> snags, ExportOptions 
   if (await ExportCache.isFresh(out.path, sig)) {
     return deliverExport(out, r.title, o); // nothing changed: reuse the file
   }
-  final doc = pw.Document();
+  final doc = pw.Document(theme: await pdfTheme());
   final logo = pw.MemoryImage((await rootBundle.load('assets/logo.png')).buffer.asUint8List());
 
   pw.TextStyle bold(double size) => pw.TextStyle(fontSize: size, fontWeight: pw.FontWeight.bold);

@@ -299,3 +299,35 @@ String towerLabel(String t) {
 /// "Tower A  •  7th Floor" - the building and floor, shown above the exact location.
 String whereLine(QuickSnag s, {String sep = '  •  '}) =>
     [towerLabel(s.tower), s.area.trim()].where((e) => e.isNotEmpty).join(sep);
+
+/// A note in the notepad. It can also be ticked off like a to-do item.
+class NoteItem {
+  String id;
+  String text;
+  bool done;
+  DateTime created;
+  DateTime updated;
+  NoteItem({
+    required this.id,
+    required this.text,
+    required this.created,
+    required this.updated,
+    this.done = false,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'text': text,
+        'done': done,
+        'created': created.toIso8601String(),
+        'updated': updated.toIso8601String(),
+      };
+
+  factory NoteItem.fromJson(Map<String, dynamic> j) => NoteItem(
+        id: j['id'],
+        text: (j['text'] ?? '').toString(),
+        done: j['done'] == true,
+        created: DateTime.parse(j['created']),
+        updated: DateTime.parse(j['updated']),
+      );
+}

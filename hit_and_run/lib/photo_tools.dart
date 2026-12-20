@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
+import 'package:pdf/widgets.dart' as pw;
 import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -231,5 +233,17 @@ class ExportCache {
       final f = await _file();
       if (await f.exists()) await f.delete();
     } catch (_) {}
+  }
+}
+
+/// A PDF font that has the "•" bullet, curly quotes, dashes and accented letters.
+/// (The PDF's built-in font does not, and shows an empty box with a cross instead.)
+Future<pw.ThemeData?> pdfTheme() async {
+  try {
+    final base = pw.Font.ttf(await rootBundle.load('assets/fonts/NotoSans-Regular.ttf'));
+    final bold = pw.Font.ttf(await rootBundle.load('assets/fonts/NotoSans-Bold.ttf'));
+    return pw.ThemeData.withFont(base: base, bold: bold);
+  } catch (_) {
+    return null; // fall back to the built-in font
   }
 }

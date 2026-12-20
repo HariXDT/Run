@@ -180,6 +180,11 @@ Future<bool> exportExcel(Report r, ExportOptions o, {String? area}) async {
     sh.getRangeByIndex(row, cRemark).setText(it.remark);
   }
 
+  // The Excel library works out a photo's height from the row it sits in, but it reads
+  // the wrong row size for the very LAST row of the sheet (the photo shrinks to a thin
+  // strip). One empty spare row below the data avoids that.
+  sh.setRowHeightInPixels(items.length + 2, 20);
+
   // fit all columns to one page width (landscape) when viewed/printed
   sh.pageSetup.orientation = xio.ExcelPageOrientation.landscape;
   sh.pageSetup.isFitToPage = true;
@@ -203,7 +208,7 @@ Future<bool> exportPdf(Report r, ExportOptions o, {String? area}) async {
   if (await ExportCache.isFresh(out.path, sig)) {
     return deliverExport(out, r.title, o); // nothing changed: reuse the file
   }
-  final doc = pw.Document();
+  final doc = pw.Document(theme: await pdfTheme());
   final logo = pw.MemoryImage(
       (await rootBundle.load('assets/logo.png')).buffer.asUint8List());
 

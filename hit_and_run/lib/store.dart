@@ -26,6 +26,7 @@ class Store extends ChangeNotifier {
   List<Folder> folders = [];
   List<QuickReport> quickReports = [];
   List<QuickFolder> quickFolders = []; // folders that group quick reports
+  List<NoteItem> notes = []; // the notepad
   // one-tap category presets for Quick snag (editable, saved with the data)
   List<String> quickCategories = ['NTA', 'House Keeping', 'Lobby'];
   // one-tap tower presets, added and removed by you (empty until you add some)
@@ -121,6 +122,7 @@ class Store extends ChangeNotifier {
       for (final q in (j['quick'] as List? ?? [])) {
         n += ((q as Map)['snags'] as List? ?? []).length + 1;
       }
+      n += (j['notes'] as List? ?? []).length;
       return n;
     } catch (_) {
       return -1;
@@ -230,6 +232,7 @@ class Store extends ChangeNotifier {
     folders = [];
     quickReports = [];
     quickFolders = [];
+    notes = [];
     company = '';
     await _load();
     notifyListeners();
@@ -241,6 +244,7 @@ class Store extends ChangeNotifier {
     folders = [];
     quickReports = [];
     quickFolders = [];
+    notes = [];
     company = '';
     await _load();
     notifyListeners();
@@ -338,6 +342,7 @@ class Store extends ChangeNotifier {
 
     quickReports = parse<QuickReport>(j['quick'], QuickReport.fromJson);
     quickFolders = parse<QuickFolder>(j['quickFolders'], QuickFolder.fromJson);
+    notes = parse<NoteItem>(j['notes'], NoteItem.fromJson);
     migrateQuick();
     if (j['folders'] != null) {
       folders = parse<Folder>(j['folders'], Folder.fromJson);
@@ -370,6 +375,7 @@ class Store extends ChangeNotifier {
       'folders': folders.map((e) => e.toJson()).toList(),
       'quick': quickReports.map((e) => e.toJson()).toList(),
       'quickFolders': quickFolders.map((e) => e.toJson()).toList(),
+      'notes': notes.map((e) => e.toJson()).toList(),
       'quickCategories': quickCategories,
       'quickTowers': quickTowers,
     });
