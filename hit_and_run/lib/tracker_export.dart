@@ -117,7 +117,7 @@ Future<bool> exportTrackerExcel(List<TrackerSheet> sheets, ExportOptions o) asyn
     }
     for (var c = 0; c < cols.length; c++) {
       sh.getRangeByIndex(2, c0 + c).setText(cols[c].name);
-      sh.setColumnWidthInPixels(c0 + c, _colPx(cols[c], c == 0).round().toDouble());
+      sh.setColumnWidthInPixels(c0 + c, _colPx(cols[c], c == 0).round());
     }
     sh.getRangeByIndex(2, 1, 2, n).cellStyle = head;
     sh.setRowHeightInPixels(2, 44);
