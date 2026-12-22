@@ -1,3 +1,4 @@
+import 'utils.dart';
 const String kUngrouped = 'Ungrouped Items';
 
 class Item {
@@ -329,5 +330,153 @@ class NoteItem {
         done: j['done'] == true,
         created: DateTime.parse(j['created']),
         updated: DateTime.parse(j['updated']),
+      );
+}
+
+/// One column of a tracker. type: mark | date | text | number.
+/// A "mark" cell starts blank and you decide what to mark it with
+/// (Yes, Done, In progress, ...). The marks you have used are kept as quick choices.
+class TrackerColumn {
+  String id;
+  String name;
+  String type;
+  List<String> choices;
+  TrackerColumn({required this.id, required this.name, this.type = 'mark', List<String>? choices})
+      : choices = choices ?? [];
+
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'type': type, 'choices': choices};
+
+  factory TrackerColumn.fromJson(Map<String, dynamic> j) => TrackerColumn(
+        id: j['id'],
+        name: (j['name'] ?? '').toString(),
+        type: (j['type'] ?? 'mark').toString(),
+        choices: List<String>.from(j['choices'] ?? []),
+      );
+}
+
+class TrackerRow {
+  String id;
+  Map<String, String> cells; // column id -> value (dates are yyyy-mm-dd)
+  TrackerRow({required this.id, Map<String, String>? cells}) : cells = cells ?? {};
+
+  Map<String, dynamic> toJson() => {'id': id, 'cells': cells};
+
+  factory TrackerRow.fromJson(Map<String, dynamic> j) => TrackerRow(
+        id: j['id'],
+        cells: {
+          for (final e in Map<String, dynamic>.from(j['cells'] ?? {}).entries)
+            e.key: (e.value ?? '').toString()
+        },
+      );
+}
+
+/// A flexible table, for example the fitout status of one wing.
+class Tracker {
+  String id;
+  String title;
+  DateTime created;
+  bool showSrNo;
+  String sortColId; // '' = the first column
+  bool sortDesc;
+  List<TrackerColumn> columns;
+  List<TrackerRow> rows;
+
+  Tracker({
+    required this.id,
+    required this.title,
+    required this.created,
+    this.showSrNo = true,
+    this.sortColId = '',
+    this.sortDesc = false,
+    List<TrackerColumn>? columns,
+    List<TrackerRow>? rows,
+  })  : columns = columns ?? [],
+        rows = rows ?? [];
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'created': created.toIso8601String(),
+        'showSrNo': showSrNo,
+        'sortColId': sortColId,
+        'sortDesc': sortDesc,
+        'columns': columns.map((e) => e.toJson()).toList(),
+        'rows': rows.map((e) => e.toJson()).toList(),
+      };
+
+  factory Tracker.fromJson(Map<String, dynamic> j) => Tracker(
+        id: j['id'],
+        title: (j['title'] ?? '').toString(),
+        created: DateTime.parse(j['created']),
+        showSrNo: j['showSrNo'] != false,
+        sortColId: (j['sortColId'] ?? '').toString(),
+        sortDesc: j['sortDesc'] == true,
+        columns: (j['columns'] as List? ?? [])
+            .map((e) => TrackerColumn.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+        rows: (j['rows'] as List? ?? [])
+            .map((e) => TrackerRow.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+      );
+
+  TrackerColumn? col(String id) => columns.where((c) => c.id == id).firstOrNull;
+
+  String cell(TrackerRow r, String colId) => (r.cells[colId] ?? '').trim();
+
+  /// Rows in the chosen order (default: first column, natural order 1, 2, 3 ... 11, 12).
+  List<TrackerRow> sortedRows(Iterable<TrackerRow> src) {
+    final l = src.toList();
+    if (columns.isEmpty) return l;
+    final c = col(sortColId) ?? columns.first;
+    l.sort((a, b) {
+      final x = cell(a, c.id), y = cell(b, c.id);
+      int r;
+      if (c.type == 'number') {
+        final p = double.tryParse(x), q = double.tryParse(y);
+        r = (p != null && q != null) ? p.compareTo(q) : naturalCompareBlankLast(x, y);
+      } else {
+        r = naturalCompareBlankLast(x, y); // dates (yyyy-mm-dd) sort correctly as text
+      }
+      return sortDesc ? -r : r;
+    });
+    return l;
+  }
+
+  /// A new tracker with the same columns as [t] and no flats (marks are kept as choices).
+  factory Tracker.copyOf(Tracker t, String newId, String newTitle, String Function() nid) {
+    final map = <String, String>{};
+    final cols = <TrackerColumn>[];
+    for (final c in t.columns) {
+      final id = nid();
+      map[c.id] = id;
+      cols.add(TrackerColumn(id: id, name: c.name, type: c.type, choices: List.of(c.choices)));
+    }
+    return Tracker(
+      id: newId,
+      title: newTitle,
+      created: DateTime.now(),
+      showSrNo: t.showSrNo,
+      sortColId: map[t.sortColId] ?? '',
+      sortDesc: t.sortDesc,
+      columns: cols,
+    );
+  }
+
+  /// The paper "fitout status" sheet: flat number, work statuses, end date, remarks.
+  factory Tracker.fitoutTemplate(String id, String title, String Function() nid) => Tracker(
+        id: id,
+        title: title,
+        created: DateTime.now(),
+        columns: [
+          TrackerColumn(id: nid(), name: 'Flat No.', type: 'text'),
+          TrackerColumn(id: nid(), name: 'Document status'),
+          TrackerColumn(id: nid(), name: 'Carpentry work status'),
+          TrackerColumn(id: nid(), name: 'Civil changes'),
+          TrackerColumn(id: nid(), name: 'POP/Falls ceiling status'),
+          TrackerColumn(id: nid(), name: 'Electrical changes'),
+          TrackerColumn(id: nid(), name: 'Painting status'),
+          TrackerColumn(id: nid(), name: 'Fitout work End Date', type: 'date'),
+          TrackerColumn(id: nid(), name: 'Remarks', type: 'text'),
+        ],
       );
 }

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'models.dart';
 import 'store.dart';
+import 'utils.dart';
 import 'item_screen.dart';
 import 'export.dart';
 import 'photo_tools.dart';
@@ -18,6 +19,7 @@ class ReportScreen extends StatefulWidget {
 
 class _ReportScreenState extends State<ReportScreen> {
   String filter = 'All';
+  DateFilter _dateFilter = DateFilter.any;
   bool busy = false;
   final Set<String> _collapsed = {}; // areas folded shut
 
@@ -461,6 +463,7 @@ class _ReportScreenState extends State<ReportScreen> {
       builder: (context, _) {
         final grid = QuickSettings.i.gridView;
         bool pass(Item e) {
+          if (!_dateFilter.matches(e.date)) return false;
           if (filter == 'Open') return !e.closed;
           if (filter == 'Closed') return e.closed;
           return true;
@@ -471,7 +474,7 @@ class _ReportScreenState extends State<ReportScreen> {
         final slivers = <Widget>[];
         for (final g in r.groups(includeEmpty: true)) {
           final shown = g.value.where(pass).toList();
-          if (filter != 'All' && shown.isEmpty) continue;
+          if ((filter != 'All' || _dateFilter.active) && shown.isEmpty) continue;
           final isFolder = g.key != kUngrouped;
           final folded = _collapsed.contains(g.key);
           final hasItems = g.value.isNotEmpty;
@@ -646,6 +649,25 @@ class _ReportScreenState extends State<ReportScreen> {
                     ),
                     const SizedBox(width: 12),
                     Text('$closed/${r.items.length} closed'),
+                  ],
+                ),
+              ),
+              SizedBox(
+                height: 42,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  children: [
+                    filterChip(
+                      context,
+                      label: _dateFilter.active ? _dateFilter.label : 'Date',
+                      active: _dateFilter.active,
+                      onTap: () async {
+                        final v = await pickDateFilter(context, _dateFilter);
+                        if (v != null) setState(() => _dateFilter = v);
+                      },
+                      onClear: () => setState(() => _dateFilter = DateFilter.any),
+                    ),
                   ],
                 ),
               ),

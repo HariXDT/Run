@@ -7,6 +7,7 @@ import 'quick_export.dart';
 import 'quick_settings.dart';
 import 'quick_snag_edit.dart';
 import 'store.dart';
+import 'utils.dart';
 import 'widgets.dart';
 
 /// One quick report: the saved snags as a list or as boxes, with filters,
@@ -24,6 +25,9 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
   bool _busy = false;
   String _status = 'All'; // All | Open | Closed
   String? _catFilter; // null = every category
+  String? _towerFilter; // null = every tower
+  String? _floorFilter; // null = every floor
+  DateFilter _dateFilter = DateFilter.any;
   String _sort = 'newest'; // newest | oldest | category | tower | open
 
   QuickReport get r => widget.report;
@@ -37,14 +41,16 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
         break;
       case 'category':
         l.sort((a, b) {
-          final c = a.category.toLowerCase().compareTo(b.category.toLowerCase());
+          final c = naturalCompareBlankLast(a.category, b.category);
           return c != 0 ? c : b.date.compareTo(a.date);
         });
         break;
       case 'tower':
+        // natural order: Tower 1, 2, 3 ... 11, 12 and Floor 2 before Floor 10
         l.sort((a, b) {
-          var c = a.tower.toLowerCase().compareTo(b.tower.toLowerCase());
-          if (c == 0) c = a.area.toLowerCase().compareTo(b.area.toLowerCase());
+          var c = naturalCompareBlankLast(a.tower, b.tower);
+          if (c == 0) c = naturalCompareBlankLast(a.area, b.area);
+          if (c == 0) c = naturalCompareBlankLast(a.location, b.location);
           return c != 0 ? c : b.date.compareTo(a.date);
         });
         break;
@@ -67,8 +73,78 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
             !s.categories.any((c) => c.trim().toLowerCase() == _catFilter!.toLowerCase())) {
           return false;
         }
+        if (_towerFilter != null && _norm(s.tower) != _norm(_towerFilter!)) return false;
+        if (_floorFilter != null && _norm(s.area) != _norm(_floorFilter!)) return false;
+        if (!_dateFilter.matches(s.date)) return false;
         return true;
       }));
+
+  String _norm(String v) => v.trim().toLowerCase();
+
+  bool get _anyExtraFilter =>
+      _towerFilter != null || _floorFilter != null || _dateFilter.active;
+
+  /// Towers (or floors) in use with how many snags, in natural order (2 before 11).
+  Map<String, int> _counts(String Function(QuickSnag) pick, {bool Function(QuickSnag)? where}) {
+    final counts = <String, int>{};
+    final names = <String, String>{};
+    for (final s in r.snags) {
+      if (where != null && !where(s)) continue;
+      final v = pick(s).trim();
+      if (v.isEmpty) continue;
+      names.putIfAbsent(v.toLowerCase(), () => v);
+      counts[v.toLowerCase()] = (counts[v.toLowerCase()] ?? 0) + 1;
+    }
+    final keys = names.keys.toList()..sort((a, b) => naturalCompare(names[a]!, names[b]!));
+    return {for (final k in keys) names[k]!: counts[k]!};
+  }
+
+  Future<String?> _chooseFrom(String title, Map<String, int> options, String? current,
+      {String Function(String)? label}) async {
+    if (options.isEmpty) {
+      _toast('Nothing to choose yet');
+      return null;
+    }
+    final res = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.7),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold))),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    ListTile(
+                      title: const Text('All'),
+                      trailing: current == null ? const Icon(Icons.check) : null,
+                      onTap: () => Navigator.pop(ctx, ''),
+                    ),
+                    for (final e in options.entries)
+                      ListTile(
+                        title: Text(label == null ? e.key : label(e.key)),
+                        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Text('${e.value}'),
+                          if (current != null && _norm(current) == _norm(e.key))
+                            const Padding(
+                                padding: EdgeInsets.only(left: 8), child: Icon(Icons.check)),
+                        ]),
+                        onTap: () => Navigator.pop(ctx, e.key),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    return res; // null = closed, '' = All
+  }
 
   /// Export / share these: the selected snags, otherwise everything you see.
   List<QuickSnag> get _targets =>
@@ -94,7 +170,7 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
     final rest = names.keys
         .where((k) => !Store.i.quickCategories.any((p) => p.toLowerCase() == k))
         .toList()
-      ..sort();
+      ..sort((a, b) => naturalCompare(names[a]!, names[b]!));
     for (final k in rest) {
       out[names[k]!] = counts[k]!;
     }
@@ -442,6 +518,74 @@ class _QuickReportScreenState extends State<QuickReportScreen> {
               selected: {_status},
               onSelectionChanged: (v) => setState(() => _status = v.first),
             ),
+          ),
+        ),
+        SizedBox(
+          height: 46,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+            children: [
+              filterChip(
+                context,
+                label: _towerFilter == null ? 'Tower' : towerLabel(_towerFilter!),
+                active: _towerFilter != null,
+                onTap: () async {
+                  final v = await _chooseFrom('Tower', _counts((s) => s.tower), _towerFilter,
+                      label: towerLabel);
+                  if (v != null) {
+                    setState(() {
+                      _towerFilter = v.isEmpty ? null : v;
+                      _floorFilter = null; // floors depend on the tower
+                    });
+                  }
+                },
+                onClear: () => setState(() {
+                  _towerFilter = null;
+                  _floorFilter = null;
+                }),
+              ),
+              filterChip(
+                context,
+                label: _floorFilter ?? 'Floor / Area',
+                active: _floorFilter != null,
+                onTap: () async {
+                  final v = await _chooseFrom(
+                      'Floor / Area',
+                      _counts((s) => s.area,
+                          where: (s) =>
+                              _towerFilter == null || _norm(s.tower) == _norm(_towerFilter!)),
+                      _floorFilter);
+                  if (v != null) setState(() => _floorFilter = v.isEmpty ? null : v);
+                },
+                onClear: () => setState(() => _floorFilter = null),
+              ),
+              filterChip(
+                context,
+                label: _dateFilter.active ? _dateFilter.label : 'Date',
+                active: _dateFilter.active,
+                onTap: () async {
+                  final v = await pickDateFilter(context, _dateFilter);
+                  if (v != null) setState(() => _dateFilter = v);
+                },
+                onClear: () => setState(() => _dateFilter = DateFilter.any),
+              ),
+              if (_anyExtraFilter || _catFilter != null || _status != 'All')
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: TextButton.icon(
+                    onPressed: () => setState(() {
+                      _towerFilter = null;
+                      _floorFilter = null;
+                      _dateFilter = DateFilter.any;
+                      _catFilter = null;
+                      _status = 'All';
+                    }),
+                    icon: const Icon(Icons.filter_alt_off, size: 18),
+                    label: const Text('Clear all'),
+                  ),
+                ),
+            ],
           ),
         ),
         if (cats.isNotEmpty)

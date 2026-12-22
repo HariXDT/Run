@@ -27,6 +27,7 @@ class Store extends ChangeNotifier {
   List<QuickReport> quickReports = [];
   List<QuickFolder> quickFolders = []; // folders that group quick reports
   List<NoteItem> notes = []; // the notepad
+  List<Tracker> trackers = []; // flexible tables, e.g. fitout status per wing
   // one-tap category presets for Quick snag (editable, saved with the data)
   List<String> quickCategories = ['NTA', 'House Keeping', 'Lobby'];
   // one-tap tower presets, added and removed by you (empty until you add some)
@@ -123,6 +124,9 @@ class Store extends ChangeNotifier {
         n += ((q as Map)['snags'] as List? ?? []).length + 1;
       }
       n += (j['notes'] as List? ?? []).length;
+      for (final t in (j['trackers'] as List? ?? [])) {
+        n += ((t as Map)['rows'] as List? ?? []).length + 1;
+      }
       return n;
     } catch (_) {
       return -1;
@@ -233,6 +237,7 @@ class Store extends ChangeNotifier {
     quickReports = [];
     quickFolders = [];
     notes = [];
+    trackers = [];
     company = '';
     await _load();
     notifyListeners();
@@ -245,6 +250,7 @@ class Store extends ChangeNotifier {
     quickReports = [];
     quickFolders = [];
     notes = [];
+    trackers = [];
     company = '';
     await _load();
     notifyListeners();
@@ -343,6 +349,7 @@ class Store extends ChangeNotifier {
     quickReports = parse<QuickReport>(j['quick'], QuickReport.fromJson);
     quickFolders = parse<QuickFolder>(j['quickFolders'], QuickFolder.fromJson);
     notes = parse<NoteItem>(j['notes'], NoteItem.fromJson);
+    trackers = parse<Tracker>(j['trackers'], Tracker.fromJson);
     migrateQuick();
     if (j['folders'] != null) {
       folders = parse<Folder>(j['folders'], Folder.fromJson);
@@ -376,6 +383,7 @@ class Store extends ChangeNotifier {
       'quick': quickReports.map((e) => e.toJson()).toList(),
       'quickFolders': quickFolders.map((e) => e.toJson()).toList(),
       'notes': notes.map((e) => e.toJson()).toList(),
+      'trackers': trackers.map((e) => e.toJson()).toList(),
       'quickCategories': quickCategories,
       'quickTowers': quickTowers,
     });

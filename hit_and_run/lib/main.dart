@@ -6,6 +6,7 @@ import 'folder_screen.dart';
 import 'app_drawer.dart';
 import 'quick_settings.dart';
 import 'quick_snag.dart';
+import 'tracker_screens.dart';
 import 'permission_gate.dart';
 
 Future<void> main() async {
@@ -54,6 +55,10 @@ class HomeScreen extends StatelessWidget {
       listenable: Store.i,
       builder: (context, _) {
         final folders = Store.i.folders;
+        return DefaultTabController(
+          length: 2,
+          child: Builder(builder: (context) {
+        final tc = DefaultTabController.of(context);
         return Scaffold(
           drawer: const AppDrawer(),
           appBar: AppBar(
@@ -98,8 +103,13 @@ class HomeScreen extends StatelessWidget {
                 },
               ),
             ],
+            bottom: const TabBar(tabs: [
+              Tab(icon: Icon(Icons.folder_outlined), text: 'Snags'),
+              Tab(icon: Icon(Icons.table_chart_outlined), text: 'Fitout'),
+            ]),
           ),
-          body: folders.isEmpty
+          body: TabBarView(children: [
+            folders.isEmpty
               ? Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -149,7 +159,17 @@ class HomeScreen extends StatelessWidget {
                     );
                   },
                 ),
-          floatingActionButton: FloatingActionButton.extended(
+            const TrackerListBody(),
+          ]),
+          floatingActionButton: AnimatedBuilder(
+            animation: tc,
+            builder: (_, __) => tc.index == 1
+                ? FloatingActionButton.extended(
+                    icon: const Icon(Icons.add),
+                    label: const Text('New tracker'),
+                    onPressed: () => newTracker(context),
+                  )
+                : FloatingActionButton.extended(
             icon: const Icon(Icons.create_new_folder),
             label: const Text('New folder'),
             onPressed: () async {
@@ -161,6 +181,9 @@ class HomeScreen extends StatelessWidget {
               }
             },
           ),
+          ),
+        );
+          }),
         );
       },
     );

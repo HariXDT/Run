@@ -192,6 +192,22 @@ Future<String> applyBackup(String path, {required bool replace}) async {
         }
       }
     }
+    for (final tj in (raw['trackers'] as List? ?? [])) {
+      try {
+        final nt = Tracker.fromJson(Map<String, dynamic>.from(tj));
+        final et = Store.i.trackers.where((e) => e.id == nt.id).firstOrNull;
+        if (et == null) {
+          Store.i.trackers.add(nt);
+        } else {
+          for (final c in nt.columns) {
+            if (et.col(c.id) == null) et.columns.add(c);
+          }
+          for (final r in nt.rows) {
+            if (!et.rows.any((e) => e.id == r.id)) et.rows.add(r);
+          }
+        }
+      } catch (_) {}
+    }
     for (final nj in (raw['notes'] as List? ?? [])) {
       try {
         final nn = NoteItem.fromJson(Map<String, dynamic>.from(nj));
